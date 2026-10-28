@@ -312,6 +312,13 @@ function doPost(e) {
       return twilioResponse;
     }
 
+    // ── Twilio delivery reports for WhatsApp referral sends ──────
+    // These have MessageSid + MessageStatus but no Body, so they are not
+    // caught above. Also must come before JSON.parse (form fields, not JSON).
+    if (e.parameter && e.parameter.MessageSid && e.parameter.MessageStatus) {
+      return handleReferralStatusCallback_(e.parameter);
+    }
+
     const params = JSON.parse(e.postData.contents);
 
     // ── Admin-only actions need a valid login token (see Auth.gs) ──

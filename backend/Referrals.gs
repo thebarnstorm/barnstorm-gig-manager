@@ -178,29 +178,48 @@ function sendReferralTemplateMessage_(to, details) {
   // space so multi-line "More Info" text doesn't break the send.
   // An empty value can make Twilio reject the whole send (error 21656), so
   // blank fields are filled with "Not provided".
-  const clean = (value) => (value || '').toString().replace(/[\n\t\r]+/g, ' ').replace(/ {2,}/g, ' ').trim() || 'Not provided';
+  // WhatsApp also caps the whole message body at 1,024 characters, and a
+  // long pasted inquiry in "More Info" can push it over (Twilio error 63021,
+  // which only shows up AFTER the send looks successful). So each value is
+  // trimmed to a safe length, with "..." added when something was cut.
+  const clean = (value, maxLen) => {
+    let text = (value || '').toString().replace(/[\n\t\r]+/g, ' ').replace(/ {2,}/g, ' ').trim() || 'Not provided';
+    if (maxLen && text.length > maxLen) {
+      text = text.substring(0, maxLen - 3).trim() + '...';
+    }
+    return text;
+  };
 
   const contentVariables = JSON.stringify({
-    '1': clean(details.date),
-    '2': clean(details.eventType),
-    '3': clean(details.venue),
-    '4': clean(details.headcount),
-    '5': clean(details.budget),
-    '6': clean(details.moreInfo)
+    '1': clean(details.date, 80),
+    '2': clean(details.eventType, 80),
+    '3': clean(details.venue, 80),
+    '4': clean(details.headcount, 80),
+    '5': clean(details.budget, 80),
+    '6': clean(details.moreInfo, 400)
   });
 
   const url = 'https://api.twilio.com/2010-04-01/Accounts/' + accountSid + '/Messages.json';
+  const payload = {
+    To: 'whatsapp:' + to,
+    From: 'whatsapp:' + fromNumber,
+    ContentSid: contentSid,
+    ContentVariables: contentVariables
+  };
+  // Twilio reports delivery results to this URL (see ReferralDeliveryAlert.gs).
+  // Only added when it looks valid, so a URL problem can never block a send.
+  let callbackUrl = '';
+  try { callbackUrl = getReferralStatusCallbackUrl_() || ''; } catch (urlErr) { callbackUrl = ''; }
+  if (callbackUrl.indexOf('https://') === 0) {
+    payload.StatusCallback = callbackUrl;
+  }
+
   const response = UrlFetchApp.fetch(url, {
     method: 'post',
     headers: {
       Authorization: 'Basic ' + Utilities.base64Encode(accountSid + ':' + authToken)
     },
-    payload: {
-      To: 'whatsapp:' + to,
-      From: 'whatsapp:' + fromNumber,
-      ContentSid: contentSid,
-      ContentVariables: contentVariables
-    },
+    payload: payload,
     muteHttpExceptions: true
   });
 
