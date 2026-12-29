@@ -796,6 +796,13 @@
                                             >
                                                 Messages
                                             </button>
+                                            <button 
+                                                onclick="window.switchView('ads'); window.toggleMobileMenu();" 
+                                                id="adsNavBtnMobile"
+                                                class="text-white font-bold uppercase text-sm"
+                                            >
+                                                Ads
+                                            </button>
                                         ` : ''}
                                         <button 
                                             onclick="window.switchView('profile'); window.toggleMobileMenu();" 
@@ -864,6 +871,14 @@
                                         >
                                             Messages
                                         </button>
+                                        <button 
+                                            onclick="window.switchView('ads')" 
+                                            id="adsNavBtn"
+                                            class="px-3 py-2 text-white font-bold uppercase text-xs md:text-sm hover:bg-zinc-800 transition-colors rounded"
+                                            aria-label="View ads"
+                                        >
+                                            Ads
+                                        </button>
                                     ` : ''}
                                     <button 
                                         onclick="window.switchView('profile')" 
@@ -915,6 +930,7 @@
             document.getElementById('subsNavBtn')?.classList.toggle('bg-zinc-800', view === 'subs');
             document.getElementById('messagesNavBtn')?.classList.toggle('bg-zinc-800', view === 'messages');
             document.getElementById('profileNavBtn')?.classList.toggle('bg-zinc-800', view === 'profile');
+            document.getElementById('adsNavBtn')?.classList.toggle('bg-zinc-800', view === 'ads');
             
             // Stop listening for new messages if we've navigated away from that view
             if (view !== 'messages' && messagesUnsubscribe) {
@@ -936,6 +952,8 @@
                 showMessagesView();
             } else if (view === 'profile') {
                 showProfileView();
+            } else if (view === 'ads') {
+                showAdsView();
             }
         };
 
@@ -3421,6 +3439,65 @@
                     }).join('')}
                 </div>
             `;
+        }
+
+        // ── Ads tab (admin only, view only) ──
+        const ADS_BUDGETS = [['google', 'Google', 60], ['meta', 'Meta', 20], ['tiktok', 'TikTok', 20]];
+        const adsMoney = n => '$' + Math.round(n).toLocaleString('en-US');
+        const adsDate = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+        function adsCostCell(spend, leads) {
+            if (!leads) return '<span class="text-zinc-500">No leads yet</span>';
+            const cost = spend / leads;
+            const color = cost <= 25 ? 'text-blue-300' : cost <= 50 ? 'text-yellow-200' : 'text-orange-300';
+            const label = cost <= 25 ? 'On goal' : cost <= 50 ? 'Watch' : 'Over max';
+            return `<span class="${color} font-bold">${adsMoney(cost)} · ${label}</span>`;
+        }
+
+        async function showAdsView() {
+            const area = document.getElementById('contentArea');
+            area.innerHTML = '<h2 class="text-2xl md:text-3xl font-bold text-white uppercase mb-6">Ads</h2><p class="text-zinc-400">Loading...</p>';
+            let data;
+            try {
+                data = await (await backendGet('?action=getAdsData')).json();
+            } catch (err) {
+                console.error('Ads load error:', err);
+            }
+            if (currentView !== 'ads') return;
+            if (!data || !data.success) {
+                area.innerHTML = '<h2 class="text-2xl md:text-3xl font-bold text-white uppercase mb-6">Ads</h2><p class="text-zinc-400">Could not load ads data. Try again in a minute.</p>';
+                return;
+            }
+            const card = (title, value, note) => `<div class="bg-zinc-900 p-5"><div class="text-xs text-zinc-400 uppercase">${title}</div><div class="text-3xl font-bold text-white">${value}</div><div class="text-xs text-zinc-400">${note}</div></div>`;
+            const rows = ADS_BUDGETS.map(([key, name, budget]) => {
+                const p = data.platforms[key];
+                const hasFeed = p.lastDay !== '';
+                return `<tr class="border-t border-zinc-700 text-white">
+                    <td class="py-3 font-bold">${name}</td>
+                    <td>${adsMoney(budget)}</td>
+                    <td>${hasFeed ? adsMoney(p.spend) : '--'}</td>
+                    <td>${p.leads}</td>
+                    <td>${hasFeed ? adsCostCell(p.trackedSpend, p.leads) : '--'}</td>
+                    <td class="text-zinc-400">${hasFeed ? 'Data to ' + adsDate(p.lastDay) : 'No data yet'}</td>
+                </tr>`;
+            }).join('');
+            area.innerHTML = `
+                <div class="text-white">
+                    <h2 class="text-2xl md:text-3xl font-bold uppercase">Ads</h2>
+                    <p class="text-sm text-zinc-400 mb-6">${adsDate(data.from)} to ${adsDate(data.to)} · View only</p>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                        ${card('Ad spend', adsMoney(data.spend), 'Budget about $700 a week')}
+                        ${card('Website form leads', data.websiteLeads, 'From all sources, not only ads')}
+                        ${card('Spend per website lead', data.websiteLeads ? adsMoney(data.spend / data.websiteLeads) : '--', 'Rough guide. Goal $20-25, max $50')}
+                    </div>
+                    <div class="bg-zinc-900 p-5 overflow-x-auto">
+                        <table class="w-full text-sm text-left" style="min-width: 640px">
+                            <thead><tr class="text-xs text-zinc-400 uppercase"><th class="py-2">Platform</th><th>Daily budget</th><th>Spend</th><th>Tagged leads</th><th>Cost per tagged lead</th><th>Feed</th></tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                    </div>
+                    <p class="text-xs text-zinc-500 mt-3">Tagged leads carry proof of which ad sent them. Tagging started ${adsDate(data.trackingStart)}, so platform numbers count from that day.</p>
+                </div>`;
         }
 
         function showSubAlertsView() {
