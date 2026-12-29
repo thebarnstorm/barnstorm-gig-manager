@@ -259,6 +259,16 @@ function fetchInsightlyLeadSourceMap_() {
 }
 
 /**
+ * The "Lead Source" shown on lead cards. Leads created before Dec 29, 2026
+ * never had their questionnaire answer copied into Lead Source (most still
+ * say the old default, "Google"), so for those the old answer is shown.
+ */
+function leadSourceForApp_(sourceId, oldAnswer, createdDateUtc) {
+  if (oldAnswer && String(createdDateUtc || '') < '2026-12-29') return oldAnswer;
+  return fetchInsightlyLeadSourceMap_()[sourceId] || '';
+}
+
+/**
  * Turns a raw Insightly lead into the full set of fields the app shows.
  */
 function toSlimInsightlyLead_(l) {
@@ -277,6 +287,8 @@ function toSlimInsightlyLead_(l) {
     budget: getCustomFieldValue_(l.CUSTOMFIELDS, 'Budget__c'),
     headcountRange: getCustomFieldValue_(l.CUSTOMFIELDS, 'Guest_Headcount_Range__c'),
     leadOrigin: getCustomFieldValue_(l.CUSTOMFIELDS, 'Lead_Origin__c'),
+    leadSourceId: l.LEAD_SOURCE_ID,
+    createdDate: l.DATE_CREATED_UTC,
     description: l.LEAD_DESCRIPTION || '',
     otherInfo: getCustomFieldValue_(l.CUSTOMFIELDS, 'Other_Info__c')
   };
@@ -544,7 +556,7 @@ function handleLookupContact(phone) {
       brideName: match.brideName || '',
       groomName: match.groomName || '',
       mobile: match.phones[0] || '',
-      leadOrigin: match.leadOrigin || '',
+      leadSource: leadSourceForApp_(match.leadSourceId, match.leadOrigin, match.createdDate),
       eventDate: formatInsightlyDate_(match.eventDate),
       eventType: match.eventType || '',
       venue: match.venue || '',
@@ -603,7 +615,7 @@ function handleLookupContactById(leadId) {
       brideName: getCustomFieldValue_(l.CUSTOMFIELDS, 'Brides_Name__c'),
       groomName: getCustomFieldValue_(l.CUSTOMFIELDS, 'Grooms_Name__c'),
       mobile: l.MOBILE || l.PHONE || '',
-      leadOrigin: getCustomFieldValue_(l.CUSTOMFIELDS, 'Lead_Origin__c'),
+      leadSource: leadSourceForApp_(l.LEAD_SOURCE_ID, getCustomFieldValue_(l.CUSTOMFIELDS, 'Lead_Origin__c'), l.DATE_CREATED_UTC),
       eventDate: formatInsightlyDate_(getCustomFieldValue_(l.CUSTOMFIELDS, 'Event_Date__c')),
       eventType: getCustomFieldValue_(l.CUSTOMFIELDS, 'Event_Type__c'),
       venue: getCustomFieldValue_(l.CUSTOMFIELDS, 'Venue__c'),
