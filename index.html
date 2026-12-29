@@ -431,7 +431,7 @@
                     throw new Error('You need to replace YOUR_APPS_SCRIPT_WEB_APP_URL_HERE with your actual Apps Script URL');
                 }
                 
-                const response = await fetch(GOOGLE_SHEET_API_URL);
+                const response = await backendGet('?action=getGigs');
                 log('Response status:', response.status);
                 
                 if (!response.ok) {
@@ -3854,16 +3854,11 @@
                     return;
                 }
 
-                await fetch(GOOGLE_SHEET_API_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'savePushToken',
-                        name: currentUser.name,
-                        email: currentUser.email,
-                        token: token
-                    })
+                await backendPost({
+                    action: 'savePushToken',
+                    name: currentUser.name,
+                    email: currentUser.email,
+                    token: token
                 });
 
                 alert("Notifications enabled! You'll get alerts for new gigs, reminders, and updates.");

@@ -37,6 +37,10 @@ function doGet(e) {
     return handleGetRosterGroups();
   }
 
+  // ── Everything below returns the gig list: signed-in members only ──
+  const gigsDenied = requireMember_(e.parameter.idToken, 'getGigs');
+  if (gigsDenied) return gigsDenied;
+
   const bypassCache = e.parameter.bypass === 'true';
   const cache = CacheService.getScriptCache();
 
@@ -330,6 +334,8 @@ function doPost(e) {
 
     // ── Handle push notification token saves ──────────────
     if (params.action === 'savePushToken') {
+      const pushDenied = requireMember_(params.idToken, 'savePushToken', params.email || '');
+      if (pushDenied) return pushDenied;
       return handleSavePushToken(params);
     }
 

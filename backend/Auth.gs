@@ -171,3 +171,30 @@ function checkNaSender_(params) {
   return ContentService.createTextOutput(JSON.stringify({ success: false, error: 'unauthorized' }))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+// ============================================================
+// Signed-in members: gig list and notification sign-up
+// ============================================================
+// ROLLOUT SWITCH:
+//   false = log requests that WOULD be blocked in the Debug Log, but allow them
+//   true  = block them
+const ENFORCE_MEMBER_AUTH = false;
+
+// ownerEmail is optional. When given, the login must belong to that email
+// (the booking account may act for anyone).
+// Returns null if the request may proceed, or a response to send back if not.
+function requireMember_(idToken, actionName, ownerEmail) {
+  const email = verifiedEmailFromToken_(idToken);
+  let ok = email !== '';
+  if (ok && ownerEmail !== undefined) {
+    ok = email === String(ownerEmail).toLowerCase() || email === ADMIN_AUTH_EMAIL.toLowerCase();
+  }
+  if (ok) return null;
+
+  debugLog_('AUTH: ' + (ENFORCE_MEMBER_AUTH ? 'BLOCKED' : 'would block (not enforcing)') +
+    ' action=' + actionName + ' tokenProvided=' + (idToken ? 'yes' : 'no') + ' email=' + (email || 'none'));
+  if (!ENFORCE_MEMBER_AUTH) return null;
+
+  return ContentService.createTextOutput(JSON.stringify({ success: false, error: 'unauthorized' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
