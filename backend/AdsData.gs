@@ -28,9 +28,20 @@ function adsPlatformFromDescription_(text) {
   return 'none'; // a meta click ID alone also appears on unpaid links
 }
 
+// Tracking can sit in the "Traffic Source" and "Click IDs" lead fields (new)
+// or at the end of the message (old). Returns it in the old one-line shape.
+function adsTrackingText_(l) {
+  const traffic = String(getCustomFieldValue_(l.CUSTOMFIELDS, 'Traffic_Source__c') || '').trim();
+  const clicks = String(getCustomFieldValue_(l.CUSTOMFIELDS, 'Click_IDs__c') || '').trim();
+  const message = String(l.LEAD_DESCRIPTION || '');
+  const oldSource = (message.match(/\| Source:([^|]*)/) || [])[1] || '';
+  const oldClicks = (message.match(/\| Click IDs:(.*)/) || [])[1] || '';
+  if (!traffic && !clicks && !oldSource && !oldClicks) return '';
+  return 'Source: ' + (traffic || oldSource.trim()) + ' | Click IDs: ' + (clicks || oldClicks.trim());
+}
+
 function isWebsiteFormLead_(l) {
-  return l.TITLE === 'cf_629' || l.ORGANISATION_NAME === 'cf_629' ||
-    String(l.LEAD_DESCRIPTION || '').indexOf('Click IDs:') !== -1;
+  return l.TITLE === 'cf_629' || l.ORGANISATION_NAME === 'cf_629' || adsTrackingText_(l) !== '';
 }
 
 // Called by buildInsightlyIndex_ so no extra Insightly requests are needed
@@ -39,11 +50,11 @@ function saveAdsLeadSummary_(allLeads) {
   const rows = [];
   allLeads.forEach(l => {
     if (!l.DATE_CREATED_UTC || !isWebsiteFormLead_(l)) return;
-    if (String(l.LEAD_DESCRIPTION || '').indexOf('Tracking test') !== -1) return;
+    if ((String(l.LEAD_DESCRIPTION || '') + adsTrackingText_(l)).indexOf('Tracking test') !== -1) return;
     const created = new Date(String(l.DATE_CREATED_UTC).replace(' ', 'T') + 'Z');
     if (isNaN(created.getTime())) return;
     const day = adsDay_(created);
-    if (day >= oldest) rows.push([day, adsPlatformFromDescription_(l.LEAD_DESCRIPTION)]);
+    if (day >= oldest) rows.push([day, adsPlatformFromDescription_(adsTrackingText_(l))]);
   });
   CacheService.getScriptCache().put(ADS_LEADS_CACHE_KEY, JSON.stringify(rows), 21600);
 }
