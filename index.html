@@ -3567,11 +3567,37 @@
             return a.adName || 'Ad ' + a.adId;
         }
 
-        function adsTable(minWidth, heads, rows) {
-            return `<p class="md:hidden text-xs text-zinc-500 mb-2">Swipe sideways to see more.</p><div class="overflow-x-auto"><table class="w-full text-sm text-left" style="min-width:${minWidth}px">
-                <thead><tr class="text-xs text-zinc-400 uppercase">${heads.map(h => `<th class="py-2 pr-3">${h}</th>`).join('')}</tr></thead>
-                <tbody>${rows.map(r => `<tr class="border-t border-zinc-700 text-white">${r.map(c => `<td class="py-3 pr-3">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        // Column sorting. Each row is { cells: what shows, keys: what it sorts by }.
+        const adsSorts = { platforms: null, ads: { col: 1, dir: -1 } };
+
+        function adsSortRows(rows, sort) {
+            if (!sort) return rows;
+            return rows.slice().sort((a, b) => {
+                const x = a.keys[sort.col], y = b.keys[sort.col];
+                if (x === null || y === null) return (x === null) - (y === null); // blanks stay at the bottom
+                return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sort.dir;
+            });
         }
+
+        function adsTable(id, minWidth, heads, rows) {
+            const sort = adsSorts[id];
+            const head = (h, i) => {
+                const on = sort && sort.col === i;
+                return `<th class="py-2 pr-3" aria-sort="${on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" onclick="window.setAdsSort('${id}',${i})" class="uppercase font-bold ${on ? 'text-white' : ''}">${h} ${on ? (sort.dir > 0 ? '▲' : '▼') : '↕'}</button></th>`;
+            };
+            return `<p class="text-xs text-zinc-500 mb-2">Tap a column name to sort.<span class="md:hidden"> Swipe sideways to see more.</span></p><div id="adsScroll-${id}" class="overflow-x-auto"><table class="w-full text-sm text-left" style="min-width:${minWidth}px">
+                <thead><tr class="text-xs text-zinc-400">${heads.map(head).join('')}</tr></thead>
+                <tbody>${adsSortRows(rows, sort).map(r => `<tr class="border-t border-zinc-700 text-white">${r.cells.map(c => `<td class="py-3 pr-3">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        }
+
+        window.setAdsSort = function(id, col) {
+            const sort = adsSorts[id];
+            // First tap: names A to Z, numbers biggest first. Tap again to flip.
+            adsSorts[id] = sort && sort.col === col ? { col, dir: -sort.dir } : { col, dir: col === 0 ? 1 : -1 };
+            const left = document.getElementById('adsScroll-' + id).scrollLeft;
+            renderAds();
+            document.getElementById('adsScroll-' + id).scrollLeft = left;
+        };
 
         function renderAds() {
             const area = document.getElementById('contentArea');
@@ -3593,13 +3619,20 @@
             const perClick = x => x.clicks ? adsCents(x.spend / x.clicks) : '--';
             const platformRows = ADS_BUDGETS.map(([key, name]) => {
                 const p = s.platforms[key];
-                return [`<b>${name}</b>`, adsMoney(p.spend), p.clicks, perClick(p), p.leads, adsCostCell(p.trackedSpend, p.leads)];
+                return {
+                    cells: [`<b>${name}</b>`, adsMoney(p.spend), p.clicks, perClick(p), p.leads, adsCostCell(p.trackedSpend, p.leads)],
+                    keys: [name, p.spend, p.clicks, p.clicks ? p.spend / p.clicks : null, p.leads, p.leads ? p.trackedSpend / p.leads : null]
+                };
             });
-            const adRows = s.ads.map(a => [
-                `<b>${adsEsc(adsAdName(a))}</b><div class="text-xs text-zinc-400">${adsEsc(a.campaign)}</div>`,
-                adsMoney(a.spend), a.impressions.toLocaleString('en-US'), a.clicks,
-                a.impressions ? (a.clicks / a.impressions * 100).toFixed(1) + '%' : '--', perClick(a)
-            ]);
+            const adRows = s.ads.map(a => ({
+                cells: [
+                    `<b>${adsEsc(adsAdName(a))}</b><div class="text-xs text-zinc-400">${adsEsc(a.campaign)}</div>`,
+                    adsMoney(a.spend), a.impressions.toLocaleString('en-US'), a.clicks,
+                    a.impressions ? (a.clicks / a.impressions * 100).toFixed(1) + '%' : '--', perClick(a)
+                ],
+                keys: [adsAdName(a), a.spend, a.impressions, a.clicks,
+                    a.impressions ? a.clicks / a.impressions : null, a.clicks ? a.spend / a.clicks : null]
+            }));
             area.innerHTML = `
                 <div class="text-white">
                     <div class="flex flex-wrap justify-between items-end gap-3 mb-4">
@@ -3618,8 +3651,8 @@
                         ${adsPanel('Cost per tagged lead, by week', adsTrend(data))}
                     </div>
                     ${adsPanel('Yesterday vs daily budget', adsPace(data))}
-                    ${adsPanel('Platforms', adsTable(640, ['Platform', 'Spend', 'Clicks', 'Per click', 'Tagged leads', 'Cost per tagged lead'], platformRows))}
-                    ${adsPanel('Ad by ad', adsTable(640, ['Ad', 'Spend', 'Views', 'Clicks', 'Click rate', 'Per click'], adRows) + '<p class="text-xs text-zinc-500 mt-3">Small spend means too early to pick a winner.</p>')}
+                    ${adsPanel('Platforms', adsTable('platforms', 640, ['Platform', 'Spend', 'Clicks', 'Per click', 'Tagged leads', 'Cost per tagged lead'], platformRows))}
+                    ${adsPanel('Ad by ad', adsTable('ads', 640, ['Ad', 'Spend', 'Views', 'Clicks', 'Click rate', 'Per click'], adRows) + '<p class="text-xs text-zinc-500 mt-3">Small spend means too early to pick a winner.</p>')}
                     <p class="text-xs text-zinc-500">Tagging started ${adsDate(data.trackingStart)}, so platform leads count from that day. Budgets changed Dec 29, so older days ran differently.</p>
                 </div>`;
         }
