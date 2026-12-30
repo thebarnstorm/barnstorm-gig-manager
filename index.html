@@ -18,7 +18,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
     
-    <link rel="stylesheet" href="tailwind.css?v=20261017">
+    <link rel="stylesheet" href="tailwind.css?v=20261230">
     <style>
         /* Prevent horizontal scrolling */
         html, body {
@@ -3454,9 +3454,185 @@
             return `<span class="${color} font-bold">${adsMoney(cost)} · ${label}</span>`;
         }
 
+        const ADS_COLORS = { google: '#60a5fa', meta: '#fb923c', tiktok: '#e4e4e7' };
+        const ADS_RANGES = [['7', '7 days'], ['30', '30 days'], ['month', 'This month']];
+        let adsData = null;
+        let adsRange = '7';
+
+        const adsEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const adsCents = n => '$' + n.toFixed(2);
+        function adsShift(day, n) {
+            const d = new Date(day + 'T12:00:00Z');
+            d.setUTCDate(d.getUTCDate() + n);
+            return d.toISOString().slice(0, 10);
+        }
+
+        // Days shown always end yesterday; today is shown on its own line
+        function adsDays(today, range) {
+            const to = adsShift(today, -1);
+            const from = range === 'month' ? today.slice(0, 8) + '01' : adsShift(today, -Number(range));
+            const days = [];
+            for (let d = from; d <= to; d = adsShift(d, 1)) days.push(d);
+            return days;
+        }
+
+        // Pure math: totals by day, platform and ad for the chosen days
+        function adsSummarize(data, range) {
+            const days = adsDays(data.today, range);
+            const byDay = {};
+            days.forEach(d => { byDay[d] = { google: 0, meta: 0, tiktok: 0, leads: 0 }; });
+            const blank = () => ({ spend: 0, clicks: 0, impressions: 0, leads: 0, trackedSpend: 0 });
+            const platforms = { google: blank(), meta: blank(), tiktok: blank() };
+            const ads = {};
+            data.adRows.forEach(([day, platform, campaign, adId, adName, spend, clicks, impressions]) => {
+                const p = platforms[platform];
+                if (!byDay[day] || !p) return;
+                byDay[day][platform] += spend;
+                p.spend += spend; p.clicks += clicks; p.impressions += impressions;
+                if (day >= data.trackingStart) p.trackedSpend += spend;
+                // Rows from before per-ad data have no ad ID or name
+                const key = platform + '|' + campaign + '|' + adId;
+                const ad = ads[key] || (ads[key] = { platform, campaign, adId, adName, spend: 0, clicks: 0, impressions: 0 });
+                ad.spend += spend; ad.clicks += clicks; ad.impressions += impressions;
+            });
+            let websiteLeads = 0;
+            data.leadRows.forEach(([day, platform]) => {
+                if (!byDay[day]) return;
+                websiteLeads++;
+                byDay[day].leads++;
+                if (day >= data.trackingStart && platforms[platform]) platforms[platform].leads++;
+            });
+            const spend = platforms.google.spend + platforms.meta.spend + platforms.tiktok.spend;
+            const todayLeads = data.leadRows.filter(r => r[0] === data.today);
+            return {
+                days, byDay, platforms, spend, websiteLeads, todayLeads,
+                ads: Object.values(ads).filter(a => a.spend > 0 || a.impressions > 0).sort((a, b) => b.spend - a.spend)
+            };
+        }
+
+        const adsPanel = (title, body) => `<div class="bg-zinc-900 p-5 mb-4"><div class="text-xs font-bold text-zinc-400 uppercase mb-3">${title}</div>${body}</div>`;
+
+        // Simple bar chart. Tap a bar to read its numbers underneath.
+        function adsBars(id, days, parts, label) {
+            const max = Math.max(1, ...days.map(d => parts.reduce((t, [value]) => t + value(d), 0)));
+            const every = Math.ceil(days.length / 7);
+            const bars = days.map((d, i) => {
+                const stack = parts.map(([value, color]) => value(d) ? `<span style="display:block;height:${(value(d) / max * 140).toFixed(1)}px;background:${color}"></span>` : '').reverse().join('');
+                return `<button type="button" title="${label(d)}" aria-label="${label(d)}" onclick="document.getElementById('${id}').textContent=this.title"
+                    style="flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;height:165px">
+                    <span style="display:block;width:100%">${stack}</span>
+                    <span class="text-zinc-400" style="display:block;font-size:10px;height:18px;white-space:nowrap">${i % every === 0 ? Number(d.slice(8)) : ''}</span></button>`;
+            }).join('');
+            return `<div style="display:flex;gap:2px">${bars}</div><p id="${id}" class="text-sm text-white mt-2">Tap a bar for details.</p>`;
+        }
+
+        function adsPace(data) {
+            const yesterday = adsShift(data.today, -1);
+            return ADS_BUDGETS.map(([key, name, budget]) => {
+                const spent = data.adRows.filter(r => r[0] === yesterday && r[1] === key).reduce((t, r) => t + r[5], 0);
+                return `<div class="mb-3"><div class="flex justify-between text-sm"><span class="font-bold">${name}</span><span>${adsCents(spent)} of ${adsMoney(budget)}</span></div>
+                    <div class="bg-zinc-700" style="position:relative;height:10px"><div style="height:10px;width:${Math.min(spent / budget / 1.5, 1) * 100}%;background:${ADS_COLORS[key]}"></div>
+                    <div class="bg-white" style="position:absolute;left:66.7%;top:-3px;width:2px;height:16px"></div></div></div>`;
+            }).join('') + '<p class="text-xs text-zinc-500">The white mark is the daily budget. Some days run over, which is normal.</p>';
+        }
+
+        // Cost per tagged lead, week by week. Held back until there is enough to mean something.
+        function adsTrend(data) {
+            const all = adsSummarize(data, '30');
+            const tagged = all.platforms.google.leads + all.platforms.meta.leads + all.platforms.tiktok.leads;
+            const since = Math.round((new Date(data.today) - new Date(data.trackingStart)) / 86400000);
+            if (tagged < 10 || since < 14) {
+                return `<p class="text-sm text-white">Not enough data yet.</p><p class="text-xs text-zinc-500">Shows after 2 weeks of tagging and 10 tagged leads. So far: ${tagged} tagged lead${tagged === 1 ? '' : 's'}.</p>`;
+            }
+            const weeks = [];
+            for (let end = adsShift(data.today, -1); adsShift(end, -6) >= data.trackingStart; end = adsShift(end, -7)) {
+                const start = adsShift(end, -6);
+                const inWeek = d => d >= start && d <= end;
+                const spend = data.adRows.filter(r => inWeek(r[0])).reduce((t, r) => t + r[5], 0);
+                const leads = data.leadRows.filter(r => inWeek(r[0]) && ADS_COLORS[r[1]]).length;
+                weeks.unshift({ start, cost: leads ? spend / leads : null });
+            }
+            const max = Math.max(50, ...weeks.map(w => w.cost || 0));
+            return `<div style="display:flex;gap:8px;align-items:flex-end;height:170px">` + weeks.map(w =>
+                `<div class="text-center" style="flex:1"><div class="text-xs">${w.cost === null ? 'No leads' : adsMoney(w.cost)}</div>
+                <div style="height:${w.cost === null ? 0 : (w.cost / max * 120).toFixed(1)}px;background:${w.cost <= 25 ? '#93c5fd' : w.cost <= 50 ? '#fde68a' : '#fdba74'}"></div>
+                <div class="text-zinc-400" style="font-size:10px">${adsDate(w.start)}</div></div>`).join('') +
+                '</div><p class="text-xs text-zinc-500 mt-2">Each bar is one week. Goal $20-25, max $50.</p>';
+        }
+
+        function adsAdName(a) {
+            if (/performance max/i.test(a.campaign)) return 'Performance Max (no separate ads)';
+            if (!a.adId) return 'Earlier days (not split by ad)';
+            if (a.platform === 'google') return /search/i.test(a.campaign) ? 'Search text ad' : 'Google ad';
+            return a.adName || 'Ad ' + a.adId;
+        }
+
+        function adsTable(minWidth, heads, rows) {
+            return `<p class="md:hidden text-xs text-zinc-500 mb-2">Swipe sideways to see more.</p><div class="overflow-x-auto"><table class="w-full text-sm text-left" style="min-width:${minWidth}px">
+                <thead><tr class="text-xs text-zinc-400 uppercase">${heads.map(h => `<th class="py-2 pr-3">${h}</th>`).join('')}</tr></thead>
+                <tbody>${rows.map(r => `<tr class="border-t border-zinc-700 text-white">${r.map(c => `<td class="py-3 pr-3">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        }
+
+        function renderAds() {
+            const area = document.getElementById('contentArea');
+            const data = adsData;
+            const s = adsSummarize(data, adsRange);
+            const title = '<h2 class="text-2xl md:text-3xl font-bold uppercase">Ads</h2>';
+            if (!s.days.length) s.days.push(data.today);
+            const card = (name, value, note) => `<div class="bg-zinc-900 p-5"><div class="text-xs text-zinc-400 uppercase">${name}</div><div class="text-3xl font-bold text-white">${value}</div><div class="text-xs text-zinc-400">${note}</div></div>`;
+            const buttons = ADS_RANGES.map(([key, name]) => `<button type="button" onclick="window.setAdsRange('${key}')" aria-pressed="${key === adsRange}"
+                class="px-4 py-2 text-sm font-bold ${key === adsRange ? 'bg-white text-black' : 'bg-zinc-800 text-white'}">${name}</button>`).join('');
+            const todayNames = ADS_BUDGETS.map(([key, name]) => [name, s.todayLeads.filter(r => r[1] === key).length]).filter(x => x[1]).map(x => `${x[1]} ${x[0]}`);
+            const count = s.todayLeads.length;
+            const todayText = count ? `${count} website lead${count === 1 ? '' : 's'}${todayNames.length ? ' (' + todayNames.join(', ') + ' tagged)' : ' (none tagged to an ad)'}` : 'No website leads yet';
+            const legend = ADS_BUDGETS.map(([key, name]) => `<span class="inline-flex items-center mr-4 text-xs"><span style="width:10px;height:10px;background:${ADS_COLORS[key]};margin-right:6px"></span>${name}</span>`).join('');
+            const spendChart = legend + adsBars('adsSpendNote', s.days, ADS_BUDGETS.map(([key]) => [d => s.byDay[d][key], ADS_COLORS[key]]),
+                d => `${adsDate(d)}: Google ${adsMoney(s.byDay[d].google)}, Meta ${adsMoney(s.byDay[d].meta)}, TikTok ${adsMoney(s.byDay[d].tiktok)}`);
+            const leadChart = adsBars('adsLeadNote', s.days, [[d => s.byDay[d].leads, '#a78bfa']],
+                d => `${adsDate(d)}: ${s.byDay[d].leads} website lead${s.byDay[d].leads === 1 ? '' : 's'}`);
+            const perClick = x => x.clicks ? adsCents(x.spend / x.clicks) : '--';
+            const platformRows = ADS_BUDGETS.map(([key, name]) => {
+                const p = s.platforms[key];
+                return [`<b>${name}</b>`, adsMoney(p.spend), p.clicks, perClick(p), p.leads, adsCostCell(p.trackedSpend, p.leads)];
+            });
+            const adRows = s.ads.map(a => [
+                `<b>${adsEsc(adsAdName(a))}</b><div class="text-xs text-zinc-400">${adsEsc(a.campaign)}</div>`,
+                adsMoney(a.spend), a.impressions.toLocaleString('en-US'), a.clicks,
+                a.impressions ? (a.clicks / a.impressions * 100).toFixed(1) + '%' : '--', perClick(a)
+            ]);
+            area.innerHTML = `
+                <div class="text-white">
+                    <div class="flex flex-wrap justify-between items-end gap-3 mb-4">
+                        <div>${title}<p class="text-sm text-zinc-400">${adsDate(s.days[0])} to ${adsDate(s.days[s.days.length - 1])} · View only</p></div>
+                        <div class="flex gap-2">${buttons}</div>
+                    </div>
+                    <div class="p-4 mb-4" style="background:#172554"><b>Today so far:</b> ${todayText}. <span class="text-zinc-300">Spend updates once a day.</span></div>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                        ${card('Ad spend', adsMoney(s.spend), 'Current budget $100 a day')}
+                        ${card('Website form leads', s.websiteLeads, 'From all sources, not only ads')}
+                        ${card('Spend per website lead', s.websiteLeads ? adsMoney(s.spend / s.websiteLeads) : '--', 'Rough guide. Goal $20-25, max $50')}
+                    </div>
+                    ${adsPanel('Daily spend by platform', spendChart)}
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+                        ${adsPanel('Website leads per day', leadChart)}
+                        ${adsPanel('Cost per tagged lead, by week', adsTrend(data))}
+                    </div>
+                    ${adsPanel('Yesterday vs daily budget', adsPace(data))}
+                    ${adsPanel('Platforms', adsTable(640, ['Platform', 'Spend', 'Clicks', 'Per click', 'Tagged leads', 'Cost per tagged lead'], platformRows))}
+                    ${adsPanel('Ad by ad', adsTable(640, ['Ad', 'Spend', 'Views', 'Clicks', 'Click rate', 'Per click'], adRows) + '<p class="text-xs text-zinc-500 mt-3">Small spend means too early to pick a winner.</p>')}
+                    <p class="text-xs text-zinc-500">Tagging started ${adsDate(data.trackingStart)}, so platform leads count from that day. Budgets changed Dec 29, so older days ran differently.</p>
+                </div>`;
+        }
+
+        window.setAdsRange = function(range) {
+            adsRange = range;
+            renderAds();
+        };
+
         async function showAdsView() {
             const area = document.getElementById('contentArea');
-            area.innerHTML = '<h2 class="text-2xl md:text-3xl font-bold text-white uppercase mb-6">Ads</h2><p class="text-zinc-400">Loading...</p>';
+            const title = '<h2 class="text-2xl md:text-3xl font-bold text-white uppercase mb-6">Ads</h2>';
+            area.innerHTML = title + '<p class="text-zinc-400">Loading...</p>';
             let data;
             try {
                 data = await (await backendGet('?action=getAdsData')).json();
@@ -3464,40 +3640,12 @@
                 console.error('Ads load error:', err);
             }
             if (currentView !== 'ads') return;
-            if (!data || !data.success) {
-                area.innerHTML = '<h2 class="text-2xl md:text-3xl font-bold text-white uppercase mb-6">Ads</h2><p class="text-zinc-400">Could not load ads data. Try again in a minute.</p>';
+            if (!data || !data.success || !data.adRows) {
+                area.innerHTML = title + '<p class="text-zinc-400">Could not load ads data. Try again in a minute.</p>';
                 return;
             }
-            const card = (title, value, note) => `<div class="bg-zinc-900 p-5"><div class="text-xs text-zinc-400 uppercase">${title}</div><div class="text-3xl font-bold text-white">${value}</div><div class="text-xs text-zinc-400">${note}</div></div>`;
-            const rows = ADS_BUDGETS.map(([key, name, budget]) => {
-                const p = data.platforms[key];
-                const hasFeed = p.lastDay !== '';
-                return `<tr class="border-t border-zinc-700 text-white">
-                    <td class="py-3 font-bold">${name}</td>
-                    <td>${adsMoney(budget)}</td>
-                    <td>${hasFeed ? adsMoney(p.spend) : '--'}</td>
-                    <td>${p.leads}</td>
-                    <td>${hasFeed ? adsCostCell(p.trackedSpend, p.leads) : '--'}</td>
-                    <td class="text-zinc-400">${hasFeed ? 'Data to ' + adsDate(p.lastDay) : 'No data yet'}</td>
-                </tr>`;
-            }).join('');
-            area.innerHTML = `
-                <div class="text-white">
-                    <h2 class="text-2xl md:text-3xl font-bold uppercase">Ads</h2>
-                    <p class="text-sm text-zinc-400 mb-6">${adsDate(data.from)} to ${adsDate(data.to)} · View only</p>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                        ${card('Ad spend', adsMoney(data.spend), 'Budget about $700 a week')}
-                        ${card('Website form leads', data.websiteLeads, 'From all sources, not only ads')}
-                        ${card('Spend per website lead', data.websiteLeads ? adsMoney(data.spend / data.websiteLeads) : '--', 'Rough guide. Goal $20-25, max $50')}
-                    </div>
-                    <div class="bg-zinc-900 p-5 overflow-x-auto">
-                        <table class="w-full text-sm text-left" style="min-width: 640px">
-                            <thead><tr class="text-xs text-zinc-400 uppercase"><th class="py-2">Platform</th><th>Daily budget</th><th>Spend</th><th>Tagged leads</th><th>Cost per tagged lead</th><th>Feed</th></tr></thead>
-                            <tbody>${rows}</tbody>
-                        </table>
-                    </div>
-                    <p class="text-xs text-zinc-500 mt-3">Tagged leads carry proof of which ad sent them. Tagging started ${adsDate(data.trackingStart)}, so platform numbers count from that day.</p>
-                </div>`;
+            adsData = data;
+            renderAds();
         }
 
         function showSubAlertsView() {

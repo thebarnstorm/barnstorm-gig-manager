@@ -46,7 +46,7 @@ function isWebsiteFormLead_(l) {
 
 // Called by buildInsightlyIndex_ so no extra Insightly requests are needed
 function saveAdsLeadSummary_(allLeads) {
-  const oldest = adsDay_(new Date(Date.now() - 35 * 24 * 60 * 60 * 1000));
+  const oldest = adsDay_(new Date(Date.now() - 100 * 24 * 60 * 60 * 1000));
   const rows = [];
   allLeads.forEach(l => {
     if (!l.DATE_CREATED_UTC || !isWebsiteFormLead_(l)) return;
@@ -64,6 +64,8 @@ function readAdsSpend_() {
   const values = sheet.getDataRange().getValues();
   const header = values.shift().map(String);
   const col = name => header.indexOf(name);
+  const text = (row, name) => col(name) === -1 ? '' : String(row[col(name)] || '');
+  const num = (row, name) => col(name) === -1 ? 0 : Number(row[col(name)]) || 0;
   return values.map(row => {
     const rawDate = row[col('date')];
     const source = (row[col('datasource')] + ' ' + row[col('source')]).toLowerCase();
@@ -71,9 +73,25 @@ function readAdsSpend_() {
       day: rawDate instanceof Date ? adsDay_(new Date(rawDate.getTime() + 12 * 3600 * 1000)) : String(rawDate),
       platform: /google/.test(source) ? 'google' : /tiktok/.test(source) ? 'tiktok' :
         /facebook|meta|instagram/.test(source) ? 'meta' : 'other',
-      spend: Number(row[col('spend')]) || 0
+      spend: num(row, 'spend'),
+      clicks: num(row, 'clicks'),
+      linkClicks: text(row, 'link_clicks') === '' ? null : num(row, 'link_clicks'),
+      impressions: num(row, 'impressions'),
+      campaign: text(row, 'campaign'),
+      adId: text(row, 'ad_id'),
+      adName: text(row, 'ad_name')
     };
   });
+}
+
+// One compact row per ad per day for the charts:
+// [day, platform, campaign, adId, adName, spend, clicks, impressions]
+// Meta "clicks" means link clicks, so they compare fairly with the others.
+function adsChartRows_(spendRows, from) {
+  return spendRows.filter(r => r.day >= from && r.platform !== 'other').map(r => [
+    r.day, r.platform, r.campaign, r.adId, String(r.adName || '').slice(0, 60), r.spend,
+    r.platform === 'meta' && r.linkClicks !== null ? r.linkClicks : r.clicks, r.impressions
+  ]);
 }
 
 function handleGetAdsData() {
@@ -86,7 +104,12 @@ function handleGetAdsData() {
       cached = cache.get(ADS_LEADS_CACHE_KEY);
     }
     const daysAgo = n => adsDay_(new Date(Date.now() - n * 24 * 60 * 60 * 1000));
-    out = summarizeAds_(readAdsSpend_(), JSON.parse(cached || '[]'), daysAgo(7), daysAgo(1), ADS_TRACKING_START);
+    const spendRows = readAdsSpend_();
+    const leadRows = JSON.parse(cached || '[]');
+    out = summarizeAds_(spendRows, leadRows, daysAgo(7), daysAgo(1), ADS_TRACKING_START);
+    out.today = daysAgo(0);
+    out.adRows = adsChartRows_(spendRows, daysAgo(95));
+    out.leadRows = leadRows;
     out.success = true;
   } catch (err) {
     debugLog_('Ads data error: ' + err);
