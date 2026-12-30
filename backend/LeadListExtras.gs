@@ -139,3 +139,12 @@ function listUnmatchedThreads() {
   Logger.log(list.length + ' of ' + Object.keys(threads).length + ' threads have no lead and no reply');
   list.forEach(d => Logger.log(d + ' | ' + threads[d].last.slice(0, 10) + ' | ' + threads[d].preview));
 }
+
+/** Run from the editor (look only): deleted-lead responses and the newest leads */
+function testLeadListChecks() {
+  testDeletedLeadCheck();
+  const index = buildInsightlyIndex_();
+  index.slice().sort((a, b) => b.id - a.id).slice(0, 5).forEach(e => Logger.log('Newest: ' + e.n +
+    ' | added manually: ' + (e.m ? 'yes' : 'no') + ' | 10-digit phone: ' + (e.p.some(d => d.length === 10) ? 'yes' : 'no') + ' | created: ' + (e.t || '')));
+  Logger.log('No-phone list: ' + noPhoneManualLeads_(index, Date.now()).map(x => x.name).join(', '));
+}
