@@ -416,8 +416,9 @@ function installLeadIndexTrigger() {
 
 /** Runs on the timer. Rebuilds the lead index so lookups stay instant. */
 function refreshInsightlyLeadIndex() {
+  let index;
   try {
-    buildInsightlyIndex_();
+    index = buildInsightlyIndex_();
   } catch (err) {
     debugLog_('ERROR refreshing Insightly lead index: ' + err.toString());
     return;
@@ -425,6 +426,7 @@ function refreshInsightlyLeadIndex() {
   // Same 10-minute run also adds any new manual leads to the Messages tab,
   // using the index we just built (no second scan of Insightly).
   runManualLeadSync_(false);
+  updateHiddenLeadPhones_(index);
 }
 
 /**

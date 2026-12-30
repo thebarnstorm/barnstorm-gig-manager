@@ -2201,6 +2201,61 @@
         let lastReferralsSignature = '';
         const openReferralIds = new Set(); // referral cards the user has expanded
 
+        // Extras from Insightly: manual leads with no phone, and numbers whose lead was deleted
+        let leadExtras = { noPhoneLeads: [], hiddenPhones: [] };
+
+        async function loadLeadExtras() {
+            try {
+                const data = await (await backendGet('?action=getLeadListExtras')).json();
+                if (!data.success) return;
+                leadExtras = data;
+                renderNoPhoneLeads();
+                if (document.getElementById('smsColumn')) renderChannelColumn('sms');
+            } catch (err) {
+                console.error('Lead extras error:', err);
+            }
+        }
+
+        // Hidden only if the lead was deleted AND the person never texted back
+        function isDeletedLeadThread(number, messages) {
+            const digits = String(number).replace(/\D/g, '').slice(-10);
+            return leadExtras.hiddenPhones.indexOf(digits) !== -1 &&
+                !messages.some(m => m.direction !== 'outbound' && (m.body || '').trim() !== '');
+        }
+
+        function renderNoPhoneLeads() {
+            const box = document.getElementById('noPhoneLeads');
+            if (!box) return;
+            const leads = leadExtras.noPhoneLeads;
+            box.innerHTML = leads.length === 0 ? '' : `
+                <div class="mb-6">
+                    <h3 class="text-white font-bold uppercase text-sm mb-3 tracking-wide">No phone number</h3>
+                    <div class="space-y-2">${leads.map(l => {
+                        const sent = allReferrals.some(r => String(r.insightlyLeadId) === String(l.leadId));
+                        return `<div class="bg-zinc-900 border border-zinc-800 rounded p-3 flex items-center justify-between gap-3">
+                            <div><div class="text-white font-bold">${escapeHtml(l.name)}</div>
+                            <div class="text-zinc-400 text-xs">${escapeHtml([l.eventDate, l.venue].filter(Boolean).join(' \u00b7 '))}</div></div>
+                            ${sent ? '<span class="text-zinc-400 text-xs font-bold uppercase shrink-0">Referral sent</span>'
+                                : `<button type="button" onclick="window.referNoPhoneLead(${Number(l.leadId)}, this)" class="bg-white text-black font-bold uppercase text-xs px-3 py-1.5 rounded shrink-0">Refer This Lead</button>`}
+                        </div>`;
+                    }).join('')}</div>
+                </div>`;
+        }
+
+        window.referNoPhoneLead = async function(leadId, button) {
+            button.disabled = true;
+            try {
+                const data = await (await backendGet('?action=lookupContactById&leadId=' + leadId)).json();
+                if (!data.found) { alert('Could not load that lead from Insightly.'); return; }
+                openReferralForLead(data);
+            } catch (err) {
+                console.error('No-phone referral error:', err);
+                alert('Could not load that lead. Please try again.');
+            } finally {
+                button.disabled = false;
+            }
+        };
+
         function showMessagesView() {
             lastMessagesSignature = '';
             lastReferralsSignature = '';
@@ -2244,12 +2299,15 @@
                 }
             );
 
+            loadLeadExtras();
+
             referralsUnsubscribe = onSnapshot(
                 query(collection(db, 'referrals'), orderBy('createdAt', 'desc')),
                 (snapshot) => {
                     allReferrals = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                     applyArchiveOverrides();
                     renderReferralsList();
+                    renderNoPhoneLeads();
                 },
                 (error) => console.error('Referrals listener error:', error)
             );
@@ -2293,6 +2351,7 @@
                     <h3 class="text-white font-bold uppercase text-sm mb-3 tracking-wide">Referrals</h3>
                     <div id="referralsList"></div>
                 </div>
+                <div id="noPhoneLeads"></div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                         <div class="flex items-center justify-between mb-3">
@@ -2320,6 +2379,7 @@
             renderChannelColumn('sms');
             renderChannelColumn('whatsapp');
             lastReferralsSignature = ''; // the frame was just rebuilt, so redraw referrals
+            renderNoPhoneLeads();
             renderReferralsList();
         }
 
@@ -2715,7 +2775,7 @@
                 const msgs = byNumber[num];
                 const last = msgs[msgs.length - 1];
                 return { number: num, messages: msgs, last };
-            }).sort((a, b) => {
+            }).filter(c => channel !== 'sms' || !isDeletedLeadThread(c.number, c.messages)).sort((a, b) => {
                 const aTime = a.last.timestamp && a.last.timestamp.toMillis ? a.last.timestamp.toMillis() : 0;
                 const bTime = b.last.timestamp && b.last.timestamp.toMillis ? b.last.timestamp.toMillis() : 0;
                 return bTime - aTime;
@@ -3026,8 +3086,10 @@
 
         window.openReferralFromLead = function(number) {
             const data = insightlyDataByNumber[number];
-            if (!data) return;
+            if (data) openReferralForLead(data);
+        };
 
+        function openReferralForLead(data) {
             const moreInfoParts = [];
             if (data.cityState) moreInfoParts.push('Location: ' + data.cityState);
             if (data.description) moreInfoParts.push(data.description);
@@ -3042,7 +3104,7 @@
                 moreInfo: moreInfoParts.join('\n\n'),
                 leadId: data.leadId || ''
             });
-        };
+        }
 
         window.openConversation = function(number, channel) {
             if (channel === 'whatsapp') {
