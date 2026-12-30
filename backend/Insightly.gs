@@ -349,6 +349,8 @@ function buildInsightlyIndex_() {
   saveInsightlyIndexToCache_(entries);
   // Daily lead counts for the Ads tab (never allowed to break the lead list)
   try { saveAdsLeadSummary_(allLeads); } catch (err) { debugLog_('Ads lead summary error: ' + err); }
+  // New-lead texts and emails (does nothing unless intake is on)
+  try { intakeStartNewLeads_(allLeads); } catch (err) { debugLog_('Intake new leads error: ' + err); }
   return entries;
 }
 

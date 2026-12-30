@@ -1,8 +1,8 @@
 /**
  * LEAD INTAKE (test version)
  * Text conversation that replaces the questionnaire form.
- * OFF unless Script Property INTAKE_MODE = test, and in test mode it only
- * texts INTAKE_TEST_PHONE and emails INTAKE_TEST_EMAIL.
+ * Script Property INTAKE_MODE: "test" only touches INTAKE_TEST_PHONE and
+ * INTAKE_TEST_EMAIL; "live" handles new leads (see intakeGoLive); anything else is off.
  *
  * Script Properties: INTAKE_MODE, INTAKE_TEST_PHONE, INTAKE_TEST_EMAIL,
  * (availability comes from the calendar named Barnstorm),
@@ -180,8 +180,20 @@ function intakeTestPhone_() {
   return normalizePhoneDigits_(p.getProperty('INTAKE_TEST_PHONE')) || '';
 }
 
+function intakeMode_() {
+  const mode = PropertiesService.getScriptProperties().getProperty('INTAKE_MODE');
+  return mode === 'test' || mode === 'live' ? mode : '';
+}
+
+/** Test mode: only the test phone. Live: only numbers with a conversation started here. */
+function intakeAllowed_(digits) {
+  if (!digits) return false;
+  if (intakeMode_() === 'live') return !!intakeLoad_(digits);
+  return digits === intakeTestPhone_();
+}
+
 function intakeSendText_(digits, body) {
-  if (!digits || digits !== intakeTestPhone_()) throw new Error('Intake is in test mode: that number is not allowed.');
+  if (!intakeAllowed_(digits)) throw new Error('Intake: that number is not allowed.');
   const sent = sendTwilioMessage_('+1' + digits, body, 'sms');
   saveMessageToFirestore_({
     from: PropertiesService.getScriptProperties().getProperty('TWILIO_PHONE_NUMBER') || '',
@@ -192,7 +204,7 @@ function intakeSendText_(digits, body) {
 
 /* ---------- Bell flags shown on threads in the app ---------- */
 
-const INTAKE_FLAG_LABELS = { qualified: 'Qualified', referral: 'Send referrals', team: 'Needs reply' };
+const INTAKE_FLAG_LABELS = { qualified: 'Qualified', referral: 'Send referrals', team: 'Needs reply', failed: 'Text did not send' };
 
 function intakeFlags_() {
   return JSON.parse(PropertiesService.getScriptProperties().getProperty('INTAKE_FLAGS') || '{}');
@@ -221,9 +233,11 @@ function intakeSendAlert_(state, alert) {
   const i = state.info;
   MailApp.sendEmail({
     to: INTAKE_ALERT_EMAIL,
-    subject: '[TEST] ' + titles[alert.type] + ': ' + state.firstName,
+    subject: (intakeMode_() === 'test' ? '[TEST] ' : '') + titles[alert.type] + ': ' +
+      [state.firstName, state.lastName].filter(Boolean).join(' '),
     body: [alert.why || '', 'Event date: ' + (i.eventDate || ''), 'Venue: ' + (i.venue || ''),
       'City/State: ' + (i.cityState || ''), 'Budget: ' + (i.budget || ''), 'Heard about us: ' + (i.heardFrom || ''),
+      'Phone: ' + (state.phone || ''), 'Email: ' + (state.email || ''),
       'Last reply: ' + (state.lastReply || '')].join('\n')
   });
 }
@@ -253,27 +267,46 @@ function intakeWithLock_(fn) {
   try { fn(); } finally { lock.releaseLock(); }
 }
 
-/** Called from doPost for every incoming text. Does nothing unless test mode is on. */
+/** Called from doPost for every incoming text. Does nothing unless intake is on. */
 function intakeOnInboundText_(params) {
-  const testDigits = intakeTestPhone_();
+  const mode = intakeMode_();
   const from = String(params.From || '');
-  if (!testDigits || from.indexOf('whatsapp:') === 0 || normalizePhoneDigits_(from) !== testDigits) return;
+  const digits = normalizePhoneDigits_(from);
+  if (!mode || !digits || from.indexOf('whatsapp:') === 0 || (mode === 'test' && digits !== intakeTestPhone_())) return;
   intakeWithLock_(function () {
-    const state = intakeLoad_(testDigits);
+    const state = intakeLoad_(digits);
     const sid = params.MessageSid || params.SmsMessageSid || '';
     if (!state || (sid && state.lastSid === sid)) return;
     state.lastSid = sid;
     state.lastReply = String(params.Body || '').slice(0, 500);
-    if (!intakeLeadStillThere_(state)) { intakeSave_(testDigits, state); return; }
+    if (!intakeLeadStillThere_(state)) { intakeSave_(digits, state); return; }
     const out = intakeHandleReply_(state, state.lastReply, { parse: intakeParseWithAi_, isBooked: intakeIsBooked_ });
-    intakeSave_(testDigits, out.state);
+    intakeSave_(digits, out.state);
     intakeSaveToCrm_(out.state);
-    out.texts.forEach(function (t) { intakeSendText_(testDigits, t); });
+    out.texts.forEach(function (t) { intakeSendText_(digits, t); });
     if (out.alert) {
-      intakeSetFlag_(testDigits, INTAKE_FLAG_LABELS[out.alert.type]);
+      intakeSetFlag_(digits, INTAKE_FLAG_LABELS[out.alert.type]);
       // Email only for qualified leads; the rest show as a bell in the app.
       if (out.alert.type === 'qualified') intakeSendAlert_(out.state, out.alert);
     }
+  });
+}
+
+/** The welcome email from the booking team. */
+function intakeSendWelcome_(state, to) {
+  const paragraphs = [
+    'Hi ' + state.firstName + ',',
+    "Thanks so much for reaching out to The Barnstorm. We're excited you're thinking of us for your big day.",
+    'The Barnstorm is \u201chigh energy party rock\u201d meets \u201cpolished, luxury band experience.\u201d We\u2019ve been performing together for nearly 20 years - not as an agency or roster group, but as the same core members who founded the band and still take the stage together today. That longevity gives us exceptional on-stage chemistry and an unmatched ability to read the room and keep the dance floor absolutely packed all night long. We just sent a text with a few quick questions, or you can reply right here.'
+  ];
+  const links = '<a href="https://thebarnstorm.my.canva.site/weddings">Info Doc</a> | <a href="https://bitli.pro/2DuOp_7b39472a">Reviews</a>';
+  MailApp.sendEmail({
+    to: to,
+    subject: 'Thanks for reaching out, ' + state.firstName + '!',
+    name: 'The Barnstorm Booking Team',
+    replyTo: INTAKE_ALERT_EMAIL,
+    body: paragraphs.join('\n\n') + '\n\nInfo Doc: https://thebarnstorm.my.canva.site/weddings\nReviews: https://bitli.pro/2DuOp_7b39472a\n\nTalk soon,\nThe Barnstorm Booking Team',
+    htmlBody: paragraphs.map(function (p) { return '<p>' + p + '</p>'; }).join('') + '<p>' + links + '</p><p>Talk soon,<br>The Barnstorm Booking Team</p>'
   });
 }
 
@@ -284,22 +317,9 @@ function startIntakeTest() {
   if (!digits || !email) throw new Error('Set INTAKE_MODE to test, plus INTAKE_TEST_PHONE and INTAKE_TEST_EMAIL.');
   const state = { firstName: 'Brooks', status: 'collecting', info: {}, asks: 0, nudges: 0,
     replied: false, started: Date.now(), leadId: intakeTestLeadId_(digits) };
-  const paragraphs = [
-    'Hi ' + state.firstName + ',',
-    "Thanks so much for reaching out to The Barnstorm. We're excited you're thinking of us for your big day.",
-    'The Barnstorm is \u201chigh energy party rock\u201d meets \u201cpolished, luxury band experience.\u201d We\u2019ve been performing together for nearly 20 years - not as an agency or roster group, but as the same core members who founded the band and still take the stage together today. That longevity gives us exceptional on-stage chemistry and an unmatched ability to read the room and keep the dance floor absolutely packed all night long. We just sent a text with a few quick questions, or you can reply right here.'
-  ];
-  const links = '<a href="https://thebarnstorm.my.canva.site/weddings">Info Doc</a> | <a href="https://bitli.pro/2DuOp_7b39472a">Reviews</a>';
   intakeSave_(digits, state);
   intakeSetFlag_(digits, null);
-  MailApp.sendEmail({
-    to: email,
-    subject: 'Thanks for reaching out, ' + state.firstName + '!',
-    name: 'The Barnstorm Booking Team',
-    replyTo: INTAKE_ALERT_EMAIL,
-    body: paragraphs.join('\n\n') + '\n\nInfo Doc: https://thebarnstorm.my.canva.site/weddings\nReviews: https://bitli.pro/2DuOp_7b39472a\n\nTalk soon,\nThe Barnstorm Booking Team',
-    htmlBody: paragraphs.map(function (p) { return '<p>' + p + '</p>'; }).join('') + '<p>' + links + '</p><p>Talk soon,<br>The Barnstorm Booking Team</p>'
-  });
+  intakeSendWelcome_(state, email);
   intakeSendText_(digits, intakeFill_(INTAKE_TEXTS.first, state));
 }
 
@@ -312,20 +332,175 @@ function installIntakeNudgeTrigger() {
   Logger.log('Reminder timer is on (checks every hour).');
 }
 
-/** Runs on the hourly timer. Sends a reminder if one is due. */
+/** Runs on the hourly timer: queued first texts and due reminders, for every conversation. */
 function runIntakeNudges() {
-  const digits = intakeTestPhone_();
-  if (!digits) return;
-  intakeWithLock_(function () {
-    const state = intakeLoad_(digits);
-    if (!state) return;
-    const hour = Number(Utilities.formatDate(new Date(), 'America/New_York', 'H'));
-    const due = intakeNudgeDue_(state, Date.now(), hour);
-    if (!due || !intakeLeadStillThere_(state)) { intakeSave_(digits, state); return; }
-    state.nudges++;
+  if (!intakeMode_()) return;
+  intakeWithLock_(intakeFollowUps_);
+}
+
+function intakeHour_() {
+  return Number(Utilities.formatDate(new Date(), 'America/New_York', 'H'));
+}
+
+/** First text, sent only 9am to 9pm; otherwise it waits for the next run. */
+function intakeSendFirst_(digits, state) {
+  const hour = intakeHour_();
+  if (hour < 9 || hour >= 21) return;
+  state.textSent = true;
+  state.started = Date.now();
+  intakeSave_(digits, state);
+  const body = intakeFill_(INTAKE_TEXTS.first, state);
+  try {
+    intakeSendText_(digits, body);
+  } catch (err) {
+    debugLog_('Intake first text failed: ' + err);
+    state.status = 'team';
     intakeSave_(digits, state);
-    intakeSendText_(digits, intakeFill_(INTAKE_TEXTS[due], state));
+    saveMessageToFirestore_({
+      from: PropertiesService.getScriptProperties().getProperty('TWILIO_PHONE_NUMBER') || '',
+      to: '+1' + digits, body: '(Text did not send) ' + body, channel: 'sms', direction: 'outbound',
+      read: true, timestamp: new Date().toISOString(), twilioSid: ''
+    });
+    intakeSetFlag_(digits, INTAKE_FLAG_LABELS.failed);
+  }
+}
+
+/** False if the lead was deleted or its status was changed in Insightly (or cannot be checked). */
+function intakeLeadUntouched_(state) {
+  if (!state.leadId) return true;
+  const got = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/Leads/' + state.leadId, {
+    method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
   });
+  if (got.getResponseCode() === 404) state.status = 'stopped';
+  if (got.getResponseCode() !== 200) return false;
+  if (state.leadStatus && JSON.parse(got.getContentText()).LEAD_STATUS_ID !== state.leadStatus) {
+    state.status = 'team';
+    return false;
+  }
+  return true;
+}
+
+function intakeFollowUps_() {
+  const all = PropertiesService.getScriptProperties().getProperties();
+  Object.keys(all).filter(function (k) { return k.indexOf('INTAKE_STATE_') === 0; }).forEach(function (key) {
+    const digits = key.slice('INTAKE_STATE_'.length);
+    try {
+      const state = JSON.parse(all[key]);
+      if (Date.now() - state.started > 60 * 86400000) {
+        PropertiesService.getScriptProperties().deleteProperty(key);
+        if (intakeFlags_()[digits]) intakeSetFlag_(digits, null);
+        return;
+      }
+      if (!intakeAllowed_(digits) || state.status !== 'collecting') return;
+      if (state.textSent === false) { intakeSendFirst_(digits, state); return; }
+      const due = intakeNudgeDue_(state, Date.now(), intakeHour_());
+      if (!due) return;
+      if (!intakeLeadUntouched_(state)) { intakeSave_(digits, state); return; }
+      state.nudges++;
+      intakeSave_(digits, state);
+      intakeSendText_(digits, intakeFill_(INTAKE_TEXTS[due], state));
+    } catch (err) {
+      debugLog_('Intake follow-up error: ' + err);
+    }
+  });
+}
+
+/* ---------- New leads ---------- */
+
+function intakeCreatedAt_(lead) {
+  return Date.parse(String(lead.DATE_CREATED_UTC || '').replace(' ', 'T') + 'Z');
+}
+
+/** The phone to text if this is a new lead to contact, else ''. Hand-added leads are skipped. */
+function intakeNewLeadPhone_(lead, since, now) {
+  const created = intakeCreatedAt_(lead);
+  if (!since || !(created >= since) || now - created > 2 * 86400000) return '';
+  if (isChecked_(getCustomFieldValue_(lead.CUSTOMFIELDS, 'Added_Manually__c'))) return '';
+  const digits = [lead.MOBILE, lead.PHONE].map(normalizePhoneDigits_)
+    .filter(function (d) { return d.length === 10; })[0] || '';
+  if (intakeMode_() === 'test' && digits !== intakeTestPhone_()) return '';
+  return digits;
+}
+
+/** What the lead already told us on the website form. */
+function intakeKnownInfo_(lead) {
+  const info = {};
+  const get = function (name) { return getCustomFieldValue_(lead.CUSTOMFIELDS, name); };
+  const message = [lead.LEAD_DESCRIPTION, get('Other_Info__c')].filter(Boolean).join('\n').slice(0, 1500);
+  const found = message ? intakeParseWithAi_(message, {}) : null;
+  ['eventDate', 'venue', 'cityState', 'budget', 'heardFrom'].forEach(function (k) {
+    if (found && found[k]) info[k] = found[k];
+  });
+  const date = String(get('Event_Date__c') || '').slice(0, 10);
+  if (date) info.eventDate = date;
+  if (get('Venue__c')) info.venue = get('Venue__c');
+  if (get('CityState__c')) info.cityState = get('CityState__c');
+  return info;
+}
+
+/** Called with the freshly downloaded lead list (every 10 minutes). */
+function intakeStartNewLeads_(leads) {
+  if (!intakeMode_()) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return; // another run is busy; the next refresh catches up
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const since = Date.parse(props.getProperty('INTAKE_SINCE') || '');
+    leads.forEach(function (lead) {
+      try {
+        const digits = intakeNewLeadPhone_(lead, since, Date.now());
+        if (!digits) return;
+        const old = intakeLoad_(digits);
+        if (old && (old.leadId === lead.LEAD_ID || (intakeMode_() === 'live' && Date.now() - old.started < 30 * 86400000))) return;
+        const state = { firstName: String(lead.FIRST_NAME || '').trim(), lastName: String(lead.LAST_NAME || '').trim(),
+          phone: digits, email: lead.EMAIL || '', status: 'collecting', info: {}, asks: 0, nudges: 0, replied: false,
+          started: Date.now(), textSent: false, leadId: lead.LEAD_ID, leadStatus: lead.LEAD_STATUS_ID };
+        intakeSave_(digits, state); // saved first, so nothing can be sent twice
+        intakeSetFlag_(digits, null);
+        state.info = intakeKnownInfo_(lead);
+        intakeSave_(digits, state);
+        const to = intakeMode_() === 'test' ? props.getProperty('INTAKE_TEST_EMAIL') : state.email;
+        if (to) {
+          try { intakeSendWelcome_(state, to); } catch (err) { debugLog_('Intake welcome email failed: ' + err); }
+        }
+        intakeSendFirst_(digits, state);
+      } catch (err) {
+        debugLog_('Intake new lead error (' + lead.LEAD_ID + '): ' + err);
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ---------- Switches (run from the editor) ---------- */
+
+/** Real leads created from this moment on get the new messages. */
+function intakeGoLive() {
+  const props = PropertiesService.getScriptProperties();
+  installIntakeNudgeTrigger();
+  props.setProperty('INTAKE_SINCE', new Date().toISOString());
+  props.setProperty('INTAKE_MODE', 'live');
+  Logger.log('Intake is LIVE for leads created from now on.');
+}
+
+/** Rehearsal: the next website form sent with the test phone is picked up like a real lead. */
+function intakeTestWebsiteForm() {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('INTAKE_MODE', 'test');
+  props.setProperty('INTAKE_SINCE', new Date().toISOString());
+  checkIntakeReady();
+}
+
+function intakeTurnOff() {
+  PropertiesService.getScriptProperties().setProperty('INTAKE_MODE', 'off');
+  Logger.log('Intake is OFF.');
+}
+
+/** Look only. */
+function checkIntakeReady() {
+  Logger.log('Mode: ' + (intakeMode_() || 'off'));
+  ScriptApp.getProjectTriggers().forEach(function (t) { Logger.log('Timer: ' + t.getHandlerFunction()); });
 }
 
 function resetIntakeTest() {
@@ -352,6 +527,15 @@ function intakeTestLeadId_(digits) {
     return [l.MOBILE, l.PHONE].some(function (p) { return normalizePhoneDigits_(p) === digits; });
   });
   return found.length === 1 ? found[0].LEAD_ID : null;
+}
+
+function intakeIsTestLead_(lead) {
+  if (String(lead.FIRST_NAME).trim().toLowerCase() === 'test' &&
+      String(lead.LAST_NAME).trim().toLowerCase() === 'intake') return true;
+  const since = Date.parse(PropertiesService.getScriptProperties().getProperty('INTAKE_SINCE') || '');
+  const testDigits = intakeTestPhone_();
+  return !!testDigits && intakeCreatedAt_(lead) >= since &&
+    [lead.MOBILE, lead.PHONE].some(function (p) { return normalizePhoneDigits_(p) === testDigits; });
 }
 
 /** Matches a dollar amount to the choices in the Insightly Budget dropdown. */
@@ -398,8 +582,8 @@ function intakeSaveToCrm_(state) {
     const got = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
     if (got.getResponseCode() !== 200) throw new Error('read ' + got.getResponseCode());
     const lead = JSON.parse(got.getContentText());
-    if (String(lead.FIRST_NAME).trim().toLowerCase() !== 'test' ||
-        String(lead.LAST_NAME).trim().toLowerCase() !== 'intake') return;
+    // In test mode, only the "Test Intake" lead or a rehearsal lead with the test phone.
+    if (intakeMode_() === 'test' && !intakeIsTestLead_(lead)) return;
     const put = UrlFetchApp.fetch(url, {
       method: 'put', contentType: 'application/json', headers: headers,
       payload: JSON.stringify(intakeApplyInfo_(lead, state.info)), muteHttpExceptions: true
