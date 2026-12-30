@@ -398,18 +398,21 @@ function intakeMarkInfoSent_(digits, state) {
   const lead = JSON.parse(got.getContentText());
   if (intakeMode_() === 'test' && !intakeIsTestLead_(lead)) return;
   if (state.leadStatus && lead.LEAD_STATUS_ID !== state.leadStatus && lead.LEAD_STATUS_ID !== id) return;
-  if (lead.LEAD_STATUS_ID !== id) {
+  let saved = lead.LEAD_STATUS_ID;
+  if (saved !== id) {
     lead.LEAD_STATUS_ID = id;
     const put = UrlFetchApp.fetch(url, {
       method: 'put', contentType: 'application/json', headers: headers,
       payload: JSON.stringify(lead), muteHttpExceptions: true
     });
     if (put.getResponseCode() >= 300) throw new Error('save ' + put.getResponseCode() + ' ' + put.getContentText().slice(0, 200));
+    saved = JSON.parse(put.getContentText()).LEAD_STATUS_ID; // what Insightly actually stored
   }
   const latest = intakeLoad_(digits) || state; // keep anything a reply changed meanwhile
-  latest.leadStatus = id;
-  state.leadStatus = id;
+  latest.leadStatus = saved;
+  state.leadStatus = saved;
   intakeSave_(digits, latest);
+  if (saved !== id) debugLog_('Intake: Insightly kept status ' + saved);
 }
 
 /** Run from the editor: tries the status step on the current test-phone lead only. */
