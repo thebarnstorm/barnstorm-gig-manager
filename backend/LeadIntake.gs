@@ -267,6 +267,7 @@ function intakeOnInboundText_(params) {
     if (!intakeLeadStillThere_(state)) { intakeSave_(testDigits, state); return; }
     const out = intakeHandleReply_(state, state.lastReply, { parse: intakeParseWithAi_, isBooked: intakeIsBooked_ });
     intakeSave_(testDigits, out.state);
+    intakeSaveToCrm_(out.state);
     out.texts.forEach(function (t) { intakeSendText_(testDigits, t); });
     if (out.alert) {
       intakeSetFlag_(testDigits, INTAKE_FLAG_LABELS[out.alert.type]);
@@ -282,7 +283,7 @@ function startIntakeTest() {
   const email = PropertiesService.getScriptProperties().getProperty('INTAKE_TEST_EMAIL');
   if (!digits || !email) throw new Error('Set INTAKE_MODE to test, plus INTAKE_TEST_PHONE and INTAKE_TEST_EMAIL.');
   const state = { firstName: 'Brooks', status: 'collecting', info: {}, asks: 0, nudges: 0,
-    replied: false, started: Date.now(), leadId: null };
+    replied: false, started: Date.now(), leadId: intakeTestLeadId_(digits) };
   const paragraphs = [
     'Hi ' + state.firstName + ',',
     "Thanks so much for reaching out to The Barnstorm. We're excited you're thinking of us for your big day.",
@@ -333,6 +334,81 @@ function intakeFindTestLeads_() {
   if (response.getResponseCode() !== 200) return [];
   return JSON.parse(response.getContentText()).filter(function (l) {
     return String(l.FIRST_NAME).trim().toLowerCase() === 'test' && String(l.LAST_NAME).trim().toLowerCase() === 'intake';
+  });
+}
+
+/** The Insightly test lead, only if exactly one "Test Intake" lead has the test phone. */
+function intakeTestLeadId_(digits) {
+  const found = intakeFindTestLeads_().filter(function (l) {
+    return [l.MOBILE, l.PHONE].some(function (p) { return normalizePhoneDigits_(p) === digits; });
+  });
+  return found.length === 1 ? found[0].LEAD_ID : null;
+}
+
+/** Matches a dollar amount to the choices in the Insightly Budget dropdown. */
+function intakeBudgetChoice_(amount) {
+  const n = Number(amount);
+  if (!n) return '';
+  if (n < 5000) return 'Under $5,000';
+  if (n < 10000) return '$5,000-$10,000';
+  if (n < 15000) return '$10,000-$15,000';
+  if (n <= 20000) return '$15,000-$20,000';
+  return 'More than $20,000';
+}
+
+/** Puts the answers on a lead record. Only fills what we learned; lead source is left alone. */
+function intakeApplyInfo_(lead, info) {
+  const fields = lead.CUSTOMFIELDS || [];
+  const get = function (name) { return fields.filter(function (f) { return f.FIELD_NAME === name; })[0]; };
+  const set = function (name, value) {
+    if (!value) return;
+    const field = get(name);
+    if (field) field.FIELD_VALUE = value;
+    else fields.push({ FIELD_NAME: name, FIELD_VALUE: value, CUSTOM_FIELD_ID: name });
+  };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(info.eventDate || ''))) set('Event_Date__c', info.eventDate + ' 00:00:00');
+  set('Venue__c', info.venue);
+  set('CityState__c', info.cityState);
+  set('Budget__c', intakeBudgetChoice_(info.budget));
+  if (info.heardFrom) {
+    const old = get('Other_Info__c');
+    const kept = String((old && old.FIELD_VALUE) || '').split('\n')
+      .filter(function (line) { return line.indexOf('Heard about us:') !== 0; });
+    set('Other_Info__c', kept.concat('Heard about us: ' + info.heardFrom).join('\n').trim());
+  }
+  lead.CUSTOMFIELDS = fields;
+  return lead;
+}
+
+/** Test mode: writes only to the lead named "Test Intake". A failure never stops the texts. */
+function intakeSaveToCrm_(state) {
+  if (!state.leadId || !Object.keys(state.info).length) return;
+  try {
+    const url = getInsightlyBaseUrl_() + '/Leads/' + state.leadId;
+    const headers = { Authorization: getInsightlyAuthHeader_() };
+    const got = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+    if (got.getResponseCode() !== 200) throw new Error('read ' + got.getResponseCode());
+    const lead = JSON.parse(got.getContentText());
+    if (String(lead.FIRST_NAME).trim().toLowerCase() !== 'test' ||
+        String(lead.LAST_NAME).trim().toLowerCase() !== 'intake') return;
+    const put = UrlFetchApp.fetch(url, {
+      method: 'put', contentType: 'application/json', headers: headers,
+      payload: JSON.stringify(intakeApplyInfo_(lead, state.info)), muteHttpExceptions: true
+    });
+    if (put.getResponseCode() >= 300) throw new Error('save ' + put.getResponseCode() + ' ' + put.getContentText().slice(0, 200));
+  } catch (err) {
+    debugLog_('Intake CRM save failed: ' + err);
+  }
+}
+
+/** Run from the editor (look only): what is saved on the test lead. */
+function checkIntakeSaved() {
+  const leads = intakeFindTestLeads_();
+  Logger.log('Test Intake leads found: ' + leads.length);
+  leads.forEach(function (l) {
+    (l.CUSTOMFIELDS || []).forEach(function (f) {
+      if (/^(Event_Date|Venue|CityState|Budget|Other_Info)__c$/.test(f.FIELD_NAME)) Logger.log(f.FIELD_NAME + ' = ' + f.FIELD_VALUE);
+    });
   });
 }
 
