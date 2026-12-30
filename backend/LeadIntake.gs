@@ -362,7 +362,72 @@ function intakeSendFirst_(digits, state) {
       read: true, timestamp: new Date().toISOString(), twilioSid: ''
     });
     intakeSetFlag_(digits, INTAKE_FLAG_LABELS.failed);
+    return;
   }
+  try {
+    intakeMarkInfoSent_(digits, state);
+  } catch (err) {
+    debugLog_('Intake status update failed: ' + err);
+  }
+}
+
+/** The Insightly id of the "Info Sheet Sent" lead status, or null. */
+function intakeInfoSentStatusId_() {
+  const response = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/LeadStatuses', {
+    method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+  });
+  if (response.getResponseCode() !== 200) return null;
+  const match = JSON.parse(response.getContentText()).filter(function (s) {
+    return String(s.LEAD_STATUS).trim().toLowerCase() === 'info sheet sent';
+  })[0];
+  return match ? match.LEAD_STATUS_ID : null;
+}
+
+/**
+ * Marks the lead "Info Sheet Sent" after the first text. Leaves it alone if someone
+ * already changed the status, and remembers the new status so reminders continue.
+ */
+function intakeMarkInfoSent_(digits, state) {
+  if (!state.leadId) return;
+  const id = intakeInfoSentStatusId_();
+  if (!id) throw new Error('status "Info Sheet Sent" not found');
+  const url = getInsightlyBaseUrl_() + '/Leads/' + state.leadId;
+  const headers = { Authorization: getInsightlyAuthHeader_() };
+  const got = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+  if (got.getResponseCode() !== 200) throw new Error('read ' + got.getResponseCode());
+  const lead = JSON.parse(got.getContentText());
+  if (intakeMode_() === 'test' && !intakeIsTestLead_(lead)) return;
+  if (state.leadStatus && lead.LEAD_STATUS_ID !== state.leadStatus && lead.LEAD_STATUS_ID !== id) return;
+  if (lead.LEAD_STATUS_ID !== id) {
+    lead.LEAD_STATUS_ID = id;
+    const put = UrlFetchApp.fetch(url, {
+      method: 'put', contentType: 'application/json', headers: headers,
+      payload: JSON.stringify(lead), muteHttpExceptions: true
+    });
+    if (put.getResponseCode() >= 300) throw new Error('save ' + put.getResponseCode() + ' ' + put.getContentText().slice(0, 200));
+  }
+  const latest = intakeLoad_(digits) || state; // keep anything a reply changed meanwhile
+  latest.leadStatus = id;
+  state.leadStatus = id;
+  intakeSave_(digits, latest);
+}
+
+/** Run from the editor: tries the status step on the current test-phone lead only. */
+function testIntakeStatus() {
+  if (intakeMode_() !== 'test') { Logger.log('Only runs in test mode'); return; }
+  const digits = intakeTestPhone_();
+  const state = intakeLoad_(digits);
+  Logger.log('Info Sheet Sent id: ' + intakeInfoSentStatusId_());
+  if (!state || !state.leadId) { Logger.log('No test lead in progress'); return; }
+  const read = function () {
+    const r = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/Leads/' + state.leadId, {
+      method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+    });
+    return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).LEAD_STATUS_ID : 'lead not readable ' + r.getResponseCode();
+  };
+  Logger.log('Status before: ' + read());
+  intakeMarkInfoSent_(digits, state);
+  Logger.log('Status after: ' + read());
 }
 
 /** False if the lead was deleted or its status was changed in Insightly (or cannot be checked). */
