@@ -41,7 +41,7 @@ function intakeDateText_(iso) {
 }
 
 function intakeIsStop_(text) {
-  return /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*[.!]*\s*$/i.test(text);
+  return /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|opt ?-?out)\s*[.!]*\s*$/i.test(text);
 }
 
 function intakeIsClearYes_(text) {
