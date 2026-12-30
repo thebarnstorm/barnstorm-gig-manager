@@ -5,7 +5,7 @@
  * texts INTAKE_TEST_PHONE and emails INTAKE_TEST_EMAIL.
  *
  * Script Properties: INTAKE_MODE, INTAKE_TEST_PHONE, INTAKE_TEST_EMAIL,
- * INTAKE_TEST_BOOKED_DATES (stand-in for the calendar, e.g. 2027-06-12, or none),
+ * (availability comes from the calendar named Barnstorm),
  * ANTHROPIC_API_KEY (reads free-form replies; without it they go to a person).
  * Run from the editor: startIntakeTest, runIntakeNudges, resetIntakeTest.
  */
@@ -13,6 +13,7 @@
 const INTAKE_MIN_BUDGET = 15000;
 const INTAKE_ALERT_EMAIL = 'booking@thebarnstorm.com';
 const INTAKE_AI_MODEL = 'claude-haiku-5-5';
+const INTAKE_CALENDAR_NAME = 'Barnstorm';
 
 const INTAKE_TEXTS = {
   first: "Hi [First name], it's The Barnstorm booking team! Thanks for reaching out. So we can check availability, what's your: 1) event date 2) venue and city/state 3) budget range for the band 4) how you heard about us? Reply STOP to opt out.",
@@ -144,11 +145,31 @@ function intakeParseWithAi_(text, known) {
   }
 }
 
-/** Test stand-in for the Barnstorm calendar. Returns null (unknown) if not set. */
+/** The one calendar named Barnstorm, or null if there is not exactly one. */
+function intakeCalendar_() {
+  const found = CalendarApp.getCalendarsByName(INTAKE_CALENDAR_NAME);
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Anything on the calendar that day counts as booked. Returns null (unknown) if it cannot be checked. */
 function intakeIsBooked_(isoDate) {
-  const list = PropertiesService.getScriptProperties().getProperty('INTAKE_TEST_BOOKED_DATES');
-  if (!list) return null;
-  return list.split(',').map(function (s) { return s.trim(); }).indexOf(isoDate) !== -1;
+  try {
+    const cal = intakeCalendar_();
+    const p = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!cal || !p) return null;
+    return cal.getEventsForDay(new Date(Number(p[1]), Number(p[2]) - 1, Number(p[3]))).length > 0;
+  } catch (err) {
+    debugLog_('Calendar check failed: ' + err);
+    return null;
+  }
+}
+
+/** Run from the editor (look only): confirms the calendar can be read. No event names are logged. */
+function checkIntakeCalendar() {
+  const cal = intakeCalendar_();
+  if (!cal) { Logger.log('Calendars named ' + INTAKE_CALENDAR_NAME + ': ' + CalendarApp.getCalendarsByName(INTAKE_CALENDAR_NAME).length); return; }
+  Logger.log('Calendar found: ' + cal.getName());
+  ['2027-06-12', '2027-09-18'].forEach(function (d) { Logger.log(d + ' booked: ' + intakeIsBooked_(d)); });
 }
 
 /* ---------- Test mode plumbing ---------- */
