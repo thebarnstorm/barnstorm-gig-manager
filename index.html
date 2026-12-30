@@ -3583,7 +3583,7 @@
             const sort = adsSorts[id];
             const head = (h, i) => {
                 const on = sort && sort.col === i;
-                return `<th class="py-2 pr-3" aria-sort="${on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" onclick="window.setAdsSort('${id}',${i})" class="uppercase font-bold ${on ? 'text-white' : ''}">${h} ${on ? (sort.dir > 0 ? '▲' : '▼') : '↕'}</button></th>`;
+                return `<th class="py-2 pr-3" aria-sort="${on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" onclick="window.setAdsSort('${id}',${i})" class="uppercase font-bold ${on ? 'text-white' : ''}">${h} ${on ? (sort.dir > 0 ? '▲' : '▼') : '↕\uFE0E'}</button></th>`;
             };
             return `<p class="text-xs text-zinc-500 mb-2">Tap a column name to sort.<span class="md:hidden"> Swipe sideways to see more.</span></p><div id="adsScroll-${id}" class="overflow-x-auto"><table class="w-full text-sm text-left" style="min-width:${minWidth}px">
                 <thead><tr class="text-xs text-zinc-400">${heads.map(head).join('')}</tr></thead>
