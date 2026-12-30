@@ -311,6 +311,10 @@ function handleSendMessage(params) {
       twilioSid: sendResult.sid || ''
     });
 
+    if (!isWhatsapp) {
+      try { intakeClearFlag_(params.to, true); } catch (flagErr) { debugLog_('Bell clear failed: ' + flagErr); }
+    }
+
     return ContentService.createTextOutput(JSON.stringify({ success: true }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {

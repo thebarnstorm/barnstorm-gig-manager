@@ -342,7 +342,7 @@ function doPost(e) {
     const params = JSON.parse(e.postData.contents);
 
     // ── Admin-only actions need a valid login token (see Auth.gs) ──
-    const ADMIN_POST_ACTIONS = ['sendMessage', 'addLead', 'markMessagesRead', 'createReferral', 'deleteReferral', 'archiveReferral', 'restoreReferral'];
+    const ADMIN_POST_ACTIONS = ['sendMessage', 'addLead', 'markMessagesRead', 'createReferral', 'deleteReferral', 'archiveReferral', 'restoreReferral', 'clearIntakeFlag'];
     if (ADMIN_POST_ACTIONS.indexOf(params.action) !== -1) {
       const denied = requireAdmin_(params.idToken, params.action);
       if (denied) return denied;
@@ -363,6 +363,12 @@ function doPost(e) {
     // ── Handle adding a lead (no text sent) from the Messages tab ───────
     if (params.action === 'addLead') {
       return handleAddLead(params);
+    }
+
+    // ── "Done" on a thread's bell ───────
+    if (params.action === 'clearIntakeFlag') {
+      intakeClearFlag_(params.phone, false);
+      return ContentService.createTextOutput(JSON.stringify({ success: true })).setMimeType(ContentService.MimeType.JSON);
     }
 
     // ── Handle marking messages as read ───────

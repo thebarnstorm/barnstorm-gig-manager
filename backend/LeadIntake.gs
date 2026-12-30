@@ -169,8 +169,34 @@ function intakeSendText_(digits, body) {
   });
 }
 
+/* ---------- Bell flags shown on threads in the app ---------- */
+
+const INTAKE_FLAG_LABELS = { qualified: 'Qualified', referral: 'Send referrals', team: 'Needs reply' };
+
+function intakeFlags_() {
+  return JSON.parse(PropertiesService.getScriptProperties().getProperty('INTAKE_FLAGS') || '{}');
+}
+
+function intakeSetFlag_(digits, label) {
+  const flags = intakeFlags_();
+  if (label) flags[digits] = { label: label, at: Date.now() };
+  else delete flags[digits];
+  PropertiesService.getScriptProperties().setProperty('INTAKE_FLAGS', JSON.stringify(flags));
+}
+
+/** "Done" in the app, or a reply sent from the app: clear the bell. A reply also stops the auto texts. */
+function intakeClearFlag_(phone, repliedByPerson) {
+  const digits = normalizePhoneDigits_(phone);
+  if (!digits) return;
+  intakeWithLock_(function () {
+    if (intakeFlags_()[digits]) intakeSetFlag_(digits, null);
+    const state = repliedByPerson && intakeLoad_(digits);
+    if (state && state.status !== 'stopped') { state.status = 'team'; intakeSave_(digits, state); }
+  });
+}
+
 function intakeSendAlert_(state, alert) {
-  const titles = { qualified: 'Qualified lead', referral: 'Ready for referrals', team: 'Needs a person' };
+  const titles = { qualified: 'Qualified lead' };
   const i = state.info;
   MailApp.sendEmail({
     to: INTAKE_ALERT_EMAIL,
@@ -221,7 +247,11 @@ function intakeOnInboundText_(params) {
     const out = intakeHandleReply_(state, state.lastReply, { parse: intakeParseWithAi_, isBooked: intakeIsBooked_ });
     intakeSave_(testDigits, out.state);
     out.texts.forEach(function (t) { intakeSendText_(testDigits, t); });
-    if (out.alert) intakeSendAlert_(out.state, out.alert);
+    if (out.alert) {
+      intakeSetFlag_(testDigits, INTAKE_FLAG_LABELS[out.alert.type]);
+      // Email only for qualified leads; the rest show as a bell in the app.
+      if (out.alert.type === 'qualified') intakeSendAlert_(out.state, out.alert);
+    }
   });
 }
 
@@ -239,6 +269,7 @@ function startIntakeTest() {
   ];
   const links = '<a href="https://thebarnstorm.my.canva.site/weddings">Info Doc</a> | <a href="https://bitli.pro/2DuOp_7b39472a">Reviews</a>';
   intakeSave_(digits, state);
+  intakeSetFlag_(digits, null);
   MailApp.sendEmail({
     to: email,
     subject: 'Thanks for reaching out, ' + state.firstName + '!',

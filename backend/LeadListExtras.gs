@@ -97,7 +97,8 @@ function handleGetLeadListExtras() {
     out = {
       success: true,
       noPhoneLeads: noPhoneManualLeads_(getInsightlyIndex_(), Date.now()),
-      hiddenPhones: Object.keys(loadBigMap_(HIDDEN_LEADS_KEY) || {})
+      hiddenPhones: Object.keys(loadBigMap_(HIDDEN_LEADS_KEY) || {}),
+      flags: intakeFlags_()
     };
   } catch (err) {
     debugLog_('Lead list extras error: ' + err);

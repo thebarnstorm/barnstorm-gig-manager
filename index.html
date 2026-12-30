@@ -18,7 +18,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
     
-    <link rel="stylesheet" href="tailwind.css?v=20261230">
+    <link rel="stylesheet" href="tailwind.css?v=20261230b">
     <style>
         /* Prevent horizontal scrolling */
         html, body {
@@ -2202,7 +2202,8 @@
         const openReferralIds = new Set(); // referral cards the user has expanded
 
         // Extras from Insightly: manual leads with no phone, and numbers whose lead was deleted
-        let leadExtras = { noPhoneLeads: [], hiddenPhones: [] };
+        let leadExtras = { noPhoneLeads: [], hiddenPhones: [], flags: {} };
+        let flagRefreshTimer = null;
 
         async function loadLeadExtras() {
             try {
@@ -2214,6 +2215,27 @@
             } catch (err) {
                 console.error('Lead extras error:', err);
             }
+        }
+
+        // Bell flags: threads waiting on a person (set by the lead intake texts)
+        function threadFlag(number) {
+            return (leadExtras.flags || {})[String(number).replace(/\D/g, '').slice(-10)] || null;
+        }
+
+        window.clearThreadFlag = function(number) {
+            delete (leadExtras.flags || {})[String(number).replace(/\D/g, '').slice(-10)];
+            renderChannelColumn('sms');
+            backendPost({ action: 'clearIntakeFlag', phone: number })
+                .catch(err => console.error('Clear flag error:', err));
+        };
+
+        function flagBarHtml(number) {
+            const flag = threadFlag(number);
+            if (!flag) return '';
+            return `<div class="flex items-center justify-between gap-3 bg-amber-500 text-black px-3 py-2 rounded mb-1">
+                <span class="text-xs font-bold uppercase">&#128276; ${escapeHtml(flag.label)}</span>
+                <button type="button" onclick="window.clearThreadFlag('${escapeHtml(number).replace(/'/g, "\\'")}')" class="bg-black text-white text-xs font-bold uppercase px-3 py-1 rounded">Done</button>
+            </div>`;
         }
 
         // Hidden only if the lead was deleted AND the person never texted back
@@ -2289,6 +2311,9 @@
                     if (signature === lastMessagesSignature && document.getElementById('smsColumn')) return;
                     lastMessagesSignature = signature;
                     refreshMessagesView();
+                    // A bell is set a few seconds after a reply arrives, so check again shortly
+                    clearTimeout(flagRefreshTimer);
+                    flagRefreshTimer = setTimeout(loadLeadExtras, 10000);
                 },
                 (error) => {
                     console.error('Messages listener error:', error);
@@ -2780,6 +2805,8 @@
                 const bTime = b.last.timestamp && b.last.timestamp.toMillis ? b.last.timestamp.toMillis() : 0;
                 return bTime - aTime;
             });
+            // Threads with a bell go to the top (newest first within each group)
+            if (channel === 'sms') conversations.sort((a, b) => (threadFlag(b.number) ? 1 : 0) - (threadFlag(a.number) ? 1 : 0));
 
             const colors = channelColors(channel);
             const limit = channel === 'whatsapp' ? whatsappListLimit : smsListLimit;
@@ -2808,11 +2835,13 @@
                         const bodyElId = 'convBody-' + c.number.replace(/[^a-zA-Z0-9]/g, '_');
                         const unreadCount = c.messages.filter(m => m.direction !== 'outbound' && m.read === false).length;
                         const isUnread = unreadCount > 0;
+                        const flagged = channel === 'sms' && !!threadFlag(c.number);
                         return `
+                            <div role="listitem">
+                            ${flagged ? flagBarHtml(c.number) : ''}
                             <button
                                 onclick="window.openConversation('${escapeHtml(c.number).replace(/'/g, "\\'")}', '${channel}')"
-                                class="w-full text-left ${isUnread ? colors.unreadBg : 'bg-zinc-900'} border ${isUnread ? colors.borderUnread : colors.border} hover:border-zinc-500 p-4 rounded transition-colors"
-                                role="listitem"
+                                class="w-full text-left ${isUnread ? colors.unreadBg : 'bg-zinc-900'} border ${flagged ? 'border-2 border-amber-500' : isUnread ? colors.borderUnread : colors.border} hover:border-zinc-500 p-4 rounded transition-colors"
                             >
                                 <div class="flex justify-between items-start mb-1 gap-2">
                                     <span class="text-white font-bold text-sm break-all">
@@ -2830,6 +2859,7 @@
                                 }
                                 <span class="text-zinc-600 text-xs">${escapeHtml(when)}</span>
                             </button>
+                            </div>
                         `;
                     }).join('')}
                 </div>
@@ -2946,6 +2976,7 @@
                 <div>
                     <button onclick="window.backToConversationList('${channel}')" class="${colors.text} hover:text-white text-sm mb-4">&larr; All ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} conversations</button>
                     <h3 id="${threadTitleElId}" class="text-white font-bold mb-2 break-all">${escapeHtml(number)}</h3>
+                    ${channel === 'sms' ? flagBarHtml(number) : ''}
                     ${channel === 'sms' ? `<div id="insightlyInfo-${escapeHtml(number).replace(/[^a-zA-Z0-9]/g, '_')}" class="mb-4 text-sm text-zinc-500">${cachedLead ? buildLeadInfoCardHtml(cachedLead, { referButton: number }) : 'Looking up contact...'}</div>` : ''}
                     <div class="space-y-2 mb-4 max-h-[50vh] overflow-y-auto" role="list" aria-label="Message thread">
                         ${thread.map(m => {
@@ -3171,6 +3202,7 @@
 
             input.value = '';
             input.disabled = true;
+            if (channel === 'sms') delete (leadExtras.flags || {})[String(number).replace(/\D/g, '').slice(-10)];
 
             try {
                 await backendPost({
