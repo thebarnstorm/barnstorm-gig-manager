@@ -105,3 +105,37 @@ function handleGetLeadListExtras() {
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
+
+/** Run from the editor (look only): how Insightly answers for a deleted test lead */
+function testDeletedLeadCheck() {
+  [82963580, 82966804, 82966889].forEach(id => Logger.log('Lead ' + id + ' -> ' + insightlyLeadStatus_(id)));
+}
+
+/** Run from the editor (look only): threads with no matching lead and no reply */
+function listUnmatchedThreads() {
+  const current = leadPhoneMap_(buildInsightlyIndex_());
+  const token = getFirestoreAccessToken_();
+  const threads = {};
+  let pageToken = '';
+  do {
+    const result = JSON.parse(UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + FIRESTORE_PROJECT_ID +
+      '/databases/(default)/documents/messages?pageSize=300' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''),
+      { headers: { Authorization: 'Bearer ' + token } }).getContentText());
+    (result.documents || []).forEach(doc => {
+      const f = doc.fields || {};
+      const text = name => (f[name] && (f[name].stringValue || f[name].timestampValue)) || '';
+      if ((text('channel') || 'sms') !== 'sms') return;
+      const out = text('direction') === 'outbound';
+      const digits = normalizePhoneDigits_(out ? text('to') : text('from'));
+      if (!digits) return;
+      const t = threads[digits] || (threads[digits] = { replied: false, last: '', preview: '' });
+      if (!out && text('body').trim()) t.replied = true;
+      if (text('timestamp') >= t.last) { t.last = text('timestamp'); t.preview = text('body').slice(0, 40); }
+    });
+    pageToken = result.nextPageToken;
+  } while (pageToken);
+  const list = Object.keys(threads).filter(d => !current[d] && !threads[d].replied)
+    .sort((a, b) => threads[b].last.localeCompare(threads[a].last));
+  Logger.log(list.length + ' of ' + Object.keys(threads).length + ' threads have no lead and no reply');
+  list.forEach(d => Logger.log(d + ' | ' + threads[d].last.slice(0, 10) + ' | ' + threads[d].preview));
+}
