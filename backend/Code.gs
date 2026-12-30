@@ -323,6 +323,12 @@ function doPost(e) {
       } catch (pushErr) {
         debugLog_('Inbound text push failed: ' + pushErr);
       }
+      // Lead intake test version (does nothing unless test mode is on).
+      try {
+        intakeOnInboundText_(e.parameter);
+      } catch (intakeErr) {
+        debugLog_('Lead intake error: ' + intakeErr);
+      }
       return twilioResponse;
     }
 
