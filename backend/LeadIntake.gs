@@ -103,9 +103,9 @@ function intakeHandleReply_(state, text, deps) {
   return out;
 }
 
-/** Which reminder is due, if any: day 1 and day 3, only 10am to 7pm, only if no reply yet. */
+/** Which reminder is due, if any: day 1 and day 3, only 9am to 9pm, only if no reply yet. */
 function intakeNudgeDue_(state, now, hour) {
-  if (state.status !== 'collecting' || state.replied || hour < 10 || hour >= 19) return null;
+  if (state.status !== 'collecting' || state.replied || hour < 9 || hour >= 21) return null;
   const days = (now - state.started) / 86400000;
   if (state.nudges === 0 && days >= 1) return 'nudge1';
   if (state.nudges === 1 && days >= 3) return 'nudge2';
@@ -303,7 +303,16 @@ function startIntakeTest() {
   intakeSendText_(digits, intakeFill_(INTAKE_TEXTS.first, state));
 }
 
-/** Sends a reminder if one is due. No timer is installed yet. */
+/** RUN ONCE to set up the hourly reminder timer. Safe to run again (replaces the old timer). */
+function installIntakeNudgeTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'runIntakeNudges') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('runIntakeNudges').timeBased().everyHours(1).create();
+  Logger.log('Reminder timer is on (checks every hour).');
+}
+
+/** Runs on the hourly timer. Sends a reminder if one is due. */
 function runIntakeNudges() {
   const digits = intakeTestPhone_();
   if (!digits) return;
