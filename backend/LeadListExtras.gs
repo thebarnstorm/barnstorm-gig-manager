@@ -157,6 +157,16 @@ function hideTestThreads() {
   picks.forEach(t => Logger.log('Hidden: ' + t.preview));
 }
 
+/** One-time, run from the editor: hide recent unmatched follow-up threads (erases nothing) */
+function hideNudgedThreads() {
+  const picks = unmatchedThreads_().list.filter(t => t.last >= '2026-12-29' && /^Hi .*Just a quick nudge/.test(t.preview));
+  if (picks.length !== 3) { Logger.log('Expected 3 threads, found ' + picks.length + '. Nothing changed.'); return; }
+  const hidden = loadBigMap_(HIDDEN_LEADS_KEY) || {};
+  picks.forEach(t => { hidden[t.digits] = 0; });
+  saveBigMap_(HIDDEN_LEADS_KEY, hidden);
+  picks.forEach(t => Logger.log('Hidden: ' + t.preview));
+}
+
 /** Run from the editor (look only): deleted-lead responses and the newest leads */
 function testLeadListChecks() {
   testDeletedLeadCheck();
