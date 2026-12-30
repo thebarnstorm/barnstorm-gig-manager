@@ -338,11 +338,19 @@ function intakeFindTestLeads_() {
 
 /** Run from the editor (look only): field types, choices, and whether the test lead is found. */
 function checkIntakeCrm() {
-  const response = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/CustomFields', {
-    method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+  let fields = [];
+  ['/CustomFields/Leads', '/CustomFields'].some(function (path) {
+    const response = UrlFetchApp.fetch(getInsightlyBaseUrl_() + path, {
+      method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+    });
+    const body = response.getContentText();
+    const parsed = response.getResponseCode() === 200 ? JSON.parse(body) : null;
+    if (Array.isArray(parsed)) { fields = parsed; return true; }
+    Logger.log(path + ' answered ' + response.getResponseCode() + ': ' + body.slice(0, 200));
+    return false;
   });
-  JSON.parse(response.getContentText()).filter(function (f) {
-    return f.FIELD_FOR === 'LEAD' && /event|venue|city|budget|hear|source|info/i.test(f.FIELD_NAME);
+  fields.filter(function (f) {
+    return (!f.FIELD_FOR || /lead/i.test(f.FIELD_FOR)) && /event|venue|city|budget|hear|source|info/i.test(f.FIELD_NAME);
   }).forEach(function (f) {
     Logger.log(f.FIELD_NAME + ' | ' + f.FIELD_TYPE + ' | ' + (f.CUSTOM_FIELD_OPTIONS || []).map(function (o) { return o.OPTION_VALUE; }).join('; '));
   });
