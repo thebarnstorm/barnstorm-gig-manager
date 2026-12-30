@@ -322,3 +322,36 @@ function resetIntakeTest() {
   const digits = intakeTestPhone_();
   if (digits) PropertiesService.getScriptProperties().deleteProperty(intakeKey_(digits));
 }
+
+/* ---------- Insightly (test lead only for now) ---------- */
+
+/** Leads named exactly "Test Intake". */
+function intakeFindTestLeads_() {
+  const response = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/Leads/Search?field_name=LAST_NAME&field_value=Intake', {
+    method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+  });
+  if (response.getResponseCode() !== 200) return [];
+  return JSON.parse(response.getContentText()).filter(function (l) {
+    return String(l.FIRST_NAME).trim().toLowerCase() === 'test' && String(l.LAST_NAME).trim().toLowerCase() === 'intake';
+  });
+}
+
+/** Run from the editor (look only): field types, choices, and whether the test lead is found. */
+function checkIntakeCrm() {
+  const response = UrlFetchApp.fetch(getInsightlyBaseUrl_() + '/CustomFields', {
+    method: 'get', headers: { Authorization: getInsightlyAuthHeader_() }, muteHttpExceptions: true
+  });
+  JSON.parse(response.getContentText()).filter(function (f) {
+    return f.FIELD_FOR === 'LEAD' && /event|venue|city|budget|hear|source|info/i.test(f.FIELD_NAME);
+  }).forEach(function (f) {
+    Logger.log(f.FIELD_NAME + ' | ' + f.FIELD_TYPE + ' | ' + (f.CUSTOM_FIELD_OPTIONS || []).map(function (o) { return o.OPTION_VALUE; }).join('; '));
+  });
+  const sources = fetchInsightlyLeadSourceMap_();
+  Logger.log('Lead sources: ' + Object.keys(sources).map(function (id) { return sources[id]; }).join('; '));
+  const leads = intakeFindTestLeads_();
+  Logger.log('Test Intake leads found: ' + leads.length);
+  leads.forEach(function (l) {
+    Logger.log('id ' + l.LEAD_ID + ' | status ' + l.LEAD_STATUS_ID + ' | phone matches: ' +
+      [l.MOBILE, l.PHONE].some(function (p) { return normalizePhoneDigits_(p) === intakeTestPhone_(); }));
+  });
+}
