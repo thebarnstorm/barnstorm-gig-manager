@@ -23,7 +23,7 @@ const INTAKE_TEXTS = {
   booked: "Thanks, [First name]! We're already booked on [date]. However, we DO have many bands in our roster and would love to help you find the best one for your big day. These are all super-vetted bands I'd trust with my own family. Would it be ok if I ask around, see who's available, and make an intro?",
   budget: "Thanks, [First name]! Transparently, The Barnstorm's rates start around $20k, but we have many bands in our roster and would love to help you find the best one at your budget. These are all super-vetted bands I'd trust with my own family. Would it be ok if I ask around, see who's available, and make an intro?",
   intro: "Awesome, I'll go ahead and start asking around. I'm dedicated to helping you guys find the perfect band. More to come!",
-  qualified: "Thanks so much, [First name]! We've got what we need, and someone from our team will be in touch shortly."
+  qualified: "Thanks so much, [First name]! We've got your details for [date], and someone from our team will be in touch shortly."
 };
 
 /* ---------- Decisions (no sending happens in this part) ---------- */
@@ -92,7 +92,7 @@ function intakeHandleReply_(state, text, deps) {
   } else if (date && budget) {
     if (booked !== false) return toTeam('The calendar could not be checked.');
     state.status = 'done';
-    say('qualified');
+    say('qualified', { date: intakeDateText_(date) });
     out.alert = { type: 'qualified' };
   } else {
     if (!learned || state.asks >= 2) return toTeam('Still missing details after their reply.');
