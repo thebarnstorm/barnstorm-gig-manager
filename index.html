@@ -2653,6 +2653,31 @@
 
         let currentReferralLeadId = '';
 
+        // Which bands fit a lead: budget meets the band's minimum, and the location is inside the band's area.
+        function referralBudgetAmount(text) {
+            const raw = String(text || '').toLowerCase().replace(/,/g, '');
+            const amounts = (raw.match(/\d+(\.\d+)?\s*k?/g) || []).map(m => {
+                const n = parseFloat(m);
+                return (m.indexOf('k') !== -1 || n < 200) ? n * 1000 : n;
+            });
+            if (!amounts.length) return null;
+            const top = Math.max.apply(null, amounts);
+            return /under|less than|below/.test(raw) ? top - 1 : top;
+        }
+
+        function isNewEngland(place) {
+            const text = String(place || '');
+            return /massachusetts|rhode island|new hampshire|vermont|\bmaine\b|\bboston\b|cape cod|nantucket|martha.?s vineyard/i.test(text)
+                || /,\s*(ma|ri|nh|vt|me)\b/i.test(text)
+                || /\b(MA|RI|NH|VT|ME)\b/.test(text);
+        }
+
+        function referralBandFits(band, amount, place) {
+            if (!amount || !band.minBudget || amount < band.minBudget) return false;
+            if (!band.area) return true;
+            return band.area.toLowerCase() === 'new england' && isNewEngland(place);
+        }
+
         window.openNewReferralForm = async function(prefill) {
             currentReferralLeadId = (prefill && prefill.leadId) || '';
 
@@ -2672,6 +2697,7 @@
                     </div>
                     <div class="mt-4">
                         <div class="text-zinc-400 text-xs uppercase mb-2">Send to which bandleader(s)?</div>
+                        <p id="referralMatchNote" class="text-zinc-500 text-xs mb-2"></p>
                         <div id="referralIndividualsList" class="space-y-1 max-h-48 overflow-y-auto">
                             <p class="text-zinc-500 text-sm">Loading roster...</p>
                         </div>
@@ -2704,8 +2730,29 @@
                         <label class="flex items-center gap-2 text-zinc-300 text-sm">
                             <input type="checkbox" class="referral-individual-checkbox" value="${escapeHtml(r.phone)}" />
                             ${escapeHtml(r.name)}
+                            ${r.minBudget ? `<span class="text-zinc-500 text-xs">$${Number(r.minBudget).toLocaleString()}+${r.area ? ' · ' + escapeHtml(r.area) : ''}</span>` : ''}
                         </label>
                     `).join('');
+
+                    // Pre-check the bands that fit. Stops once you change a checkbox yourself.
+                    const budgetEl = document.getElementById('refBudget');
+                    const boxes = Array.from(individualsEl.querySelectorAll('.referral-individual-checkbox'));
+                    const note = document.getElementById('referralMatchNote');
+                    let handPicked = false;
+                    const suggest = () => {
+                        if (handPicked) return;
+                        const amount = referralBudgetAmount(budgetEl.value);
+                        const place = [(prefill && prefill.cityState) || '', document.getElementById('refVenue').value].join(', ');
+                        boxes.forEach((box, i) => { box.checked = referralBandFits(data.roster[i], amount, place); });
+                        const count = boxes.filter(box => box.checked).length;
+                        note.textContent = amount
+                            ? `${count} checked for a $${amount.toLocaleString()} budget. Review before sending.`
+                            : 'No budget yet, so nothing is checked.';
+                    };
+                    boxes.forEach(box => box.addEventListener('change', () => { handPicked = true; }));
+                    budgetEl.addEventListener('input', suggest);
+                    document.getElementById('refVenue').addEventListener('input', suggest);
+                    suggest();
                 } else {
                     individualsEl.innerHTML = '<p class="text-zinc-500 text-sm">No bandleaders found in the roster sheet.</p>';
                 }
@@ -3132,6 +3179,7 @@
                 venue: data.venue || '',
                 headcount: data.headcountRange || '',
                 budget: data.budget || '',
+                cityState: data.cityState || '',
                 moreInfo: moreInfoParts.join('\n\n'),
                 leadId: data.leadId || ''
             });

@@ -213,6 +213,13 @@ function getCustomFieldValue_(customFields, fieldId) {
   return field ? field.FIELD_VALUE : '';
 }
 
+/** The single budget number if the lead has one, otherwise the old dropdown range. */
+function leadBudget_(customFields) {
+  const amount = Number(getCustomFieldValue_(customFields, 'Budget_Amount__c'));
+  if (amount > 0) return '$' + String(Math.round(amount)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return getCustomFieldValue_(customFields, 'Budget__c');
+}
+
 function formatInsightlyDate_(rawDate) {
   if (!rawDate) return '';
   try {
@@ -284,7 +291,7 @@ function toSlimInsightlyLead_(l) {
     eventType: getCustomFieldValue_(l.CUSTOMFIELDS, 'Event_Type__c'),
     venue: getCustomFieldValue_(l.CUSTOMFIELDS, 'Venue__c'),
     cityState: getCustomFieldValue_(l.CUSTOMFIELDS, 'CityState__c'),
-    budget: getCustomFieldValue_(l.CUSTOMFIELDS, 'Budget__c'),
+    budget: leadBudget_(l.CUSTOMFIELDS),
     headcountRange: getCustomFieldValue_(l.CUSTOMFIELDS, 'Guest_Headcount_Range__c'),
     leadOrigin: getCustomFieldValue_(l.CUSTOMFIELDS, 'Lead_Origin__c'),
     leadSourceId: l.LEAD_SOURCE_ID,
@@ -624,7 +631,7 @@ function handleLookupContactById(leadId) {
       eventType: getCustomFieldValue_(l.CUSTOMFIELDS, 'Event_Type__c'),
       venue: getCustomFieldValue_(l.CUSTOMFIELDS, 'Venue__c'),
       cityState: getCustomFieldValue_(l.CUSTOMFIELDS, 'CityState__c'),
-      budget: getCustomFieldValue_(l.CUSTOMFIELDS, 'Budget__c'),
+      budget: leadBudget_(l.CUSTOMFIELDS),
       headcountRange: getCustomFieldValue_(l.CUSTOMFIELDS, 'Guest_Headcount_Range__c'),
       description: l.LEAD_DESCRIPTION || '',
       otherInfo: getCustomFieldValue_(l.CUSTOMFIELDS, 'Other_Info__c'),

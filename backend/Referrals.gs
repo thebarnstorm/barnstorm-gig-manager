@@ -69,6 +69,8 @@ function getBandleaderRoster_() {
   const bandCol = headers.indexOf('band');
   const bandleaderCol = headers.indexOf('bandleader');
   const cellCol = headers.indexOf('cell');
+  const minCol = headers.indexOf('min budget');
+  const areaCol = headers.indexOf('area');
 
   if (cellCol === -1) {
     throw new Error('Could not find a "Cell" column in the Bandleader Roster sheet.');
@@ -87,7 +89,9 @@ function getBandleaderRoster_() {
     if (!phone || !group) continue;
 
     const displayName = band && bandleaderName ? (band + ' (' + bandleaderName + ')') : (band || bandleaderName || phone);
-    roster.push({ group, name: displayName, band, phone });
+    const minBudget = minCol !== -1 ? Number(String(values[i][minCol] || '').replace(/[^0-9.]/g, '')) || null : null;
+    const area = areaCol !== -1 ? (values[i][areaCol] || '').toString().trim() : '';
+    roster.push({ group, name: displayName, band, phone, minBudget, area });
   }
   return roster;
 }

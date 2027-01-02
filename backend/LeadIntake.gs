@@ -631,6 +631,7 @@ function intakeApplyInfo_(lead, info) {
   set('Venue__c', info.venue);
   set('CityState__c', info.cityState);
   set('Budget__c', intakeBudgetChoice_(info.budget));
+  set('Budget_Amount__c', Math.round(Number(info.budget)) || '');
   if (info.heardFrom) {
     const old = get('Other_Info__c');
     const kept = String((old && old.FIELD_VALUE) || '').split('\n')
