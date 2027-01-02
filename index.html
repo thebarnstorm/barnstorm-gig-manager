@@ -2527,7 +2527,7 @@
                                         : r.status === 'failed' ? 'text-red-400'
                                         : 'text-zinc-500';
                                     const statusLabel = r.status === 'accepted' ? '\u2713 Accepted'
-                                        : r.status === 'declined' ? '\u2717 Declined'
+                                        : r.status === 'declined' ? (r.responseText === 'Said yes after the window closed' ? '\u2717 Declined (said yes late)' : '\u2717 Declined')
                                         : r.status === 'responded' ? escapeHtml(r.responseText || 'Responded')
                                         : r.status === 'failed' ? 'Failed to send'
                                         : 'Awaiting response';

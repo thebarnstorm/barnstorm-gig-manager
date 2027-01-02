@@ -511,6 +511,20 @@ function checkAndUpdateReferralResponseFromButton_(originalMessageSid, buttonPay
 
     const status = buttonPayload === 'accept' ? 'accepted' : (buttonPayload === 'decline' ? 'declined' : 'responded');
 
+    // Once the reply window has closed, a tap can't change anything, so a
+    // late "Yes" never adds the band to the lead.
+    if (isReferralWindowClosed_(match.sentAt, new Date())) {
+      if (status === 'accepted' && match.status !== 'accepted') {
+        updateReferralRecipientInFirestore_(match.id, {
+          status: 'declined',
+          respondedAt: new Date().toISOString(),
+          responseText: REFERRAL_LATE_YES_TEXT
+        });
+      }
+      debugLog_('Referral tap after the window closed, not counted: ' + match.name + ' -> ' + status);
+      return;
+    }
+
     updateReferralRecipientInFirestore_(match.id, {
       status: status,
       respondedAt: new Date().toISOString(),

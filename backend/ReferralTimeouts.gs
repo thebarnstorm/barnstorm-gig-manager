@@ -43,6 +43,15 @@ function activeMinutesElapsed_(start, end, stopAt) {
   return count;
 }
 
+const REFERRAL_LATE_YES_TEXT = 'Said yes after the window closed';
+
+/** True once a referral sent at sentAt has used up its active hours. */
+function isReferralWindowClosed_(sentAt, now) {
+  const sent = new Date(sentAt);
+  if (!sentAt || isNaN(sent.getTime())) return false;
+  return activeMinutesElapsed_(sent, now, REFERRAL_AUTODECLINE_AFTER_MINUTES) >= REFERRAL_AUTODECLINE_AFTER_MINUTES;
+}
+
 /**
  * Time-driven entry point (runs every 10 minutes via the trigger).
  * Finds every still-pending referral recipient that has waited
